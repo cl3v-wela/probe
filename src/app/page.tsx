@@ -3,7 +3,14 @@ import { RecentAudits } from "@/components/recent-audits";
 import { WebAuditForm } from "@/components/web-audit-form";
 import Link from "next/link";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
+  const { error } = await searchParams;
   return (
     <div className="flex min-h-full flex-col">
       <AppHeader />
@@ -36,7 +43,7 @@ export default function Home() {
               accept empty input.
             </p>
             <div className="mt-6">
-              <WebAuditForm />
+              <WebAuditForm error={error} />
             </div>
           </div>
           <div className="rounded-xl border border-[var(--rule)] bg-[oklch(0.97_0.02_80)] p-5 sm:p-7">

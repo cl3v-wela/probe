@@ -1,9 +1,32 @@
 import { createAudit, listAudits } from "@/lib/audit/store";
 import { runAudit } from "@/lib/audit/engine";
+import { isFormPost, redirectTo } from "@/lib/http";
 import { demoTargetFromRequest, parseHttpUrl } from "@/lib/urls";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+type AuditBody = {
+  url?: string;
+  source?: "demo" | "url";
+  maxPages?: number;
+  interact?: boolean;
+  label?: string;
+};
+
+async function readBody(req: Request): Promise<AuditBody> {
+  if (isFormPost(req)) {
+    const form = await req.formData();
+    return {
+      source: form.get("source") === "demo" ? "demo" : "url",
+      url: String(form.get("url") || ""),
+      maxPages: Number(form.get("maxPages") || 4),
+      interact: form.get("interact") !== "0",
+      label: String(form.get("label") || "") || undefined,
+    };
+  }
+  return (await req.json()) as AuditBody;
+}
 
 export async function GET() {
   const audits = await listAudits();
@@ -22,13 +45,14 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json()) as {
-    url?: string;
-    source?: "demo" | "url";
-    maxPages?: number;
-    interact?: boolean;
-    label?: string;
-  };
+  const form = isFormPost(req);
+  let body: AuditBody;
+  try {
+    body = await readBody(req);
+  } catch {
+    if (form) return redirectTo(req, "/", "Probe could not read that request.");
+    return Response.json({ error: "Invalid request" }, { status: 400 });
+  }
 
   let targetUrl: string;
   let label: string | undefined = body.label;
@@ -38,15 +62,15 @@ export async function POST(req: Request) {
       label = label || "Harbor (demo product)";
     } else {
       if (!body.url?.trim()) {
+        if (form) return redirectTo(req, "/", "Paste a URL to inspect.");
         return Response.json({ error: "Paste a URL to inspect." }, { status: 400 });
       }
       targetUrl = parseHttpUrl(body.url.trim()).href;
     }
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Invalid URL" },
-      { status: 400 },
-    );
+    const message = error instanceof Error ? error.message : "Invalid URL";
+    if (form) return redirectTo(req, "/", message);
+    return Response.json({ error: message }, { status: 400 });
   }
 
   const audit = await createAudit({
@@ -58,5 +82,6 @@ export async function POST(req: Request) {
 
   void runAudit(audit.id);
 
+  if (form) return redirectTo(req, `/audits/${audit.id}`);
   return Response.json(audit);
 }
