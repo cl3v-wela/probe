@@ -1,0 +1,75 @@
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+
+export type FindingCategory =
+  | "crash"
+  | "network"
+  | "accessibility"
+  | "functional"
+  | "content"
+  | "performance"
+  | "security";
+
+export type AuditStatus = "queued" | "running" | "completed" | "failed";
+
+export type ReleaseCall = "block" | "caution" | "ship";
+
+export type Finding = {
+  id: string;
+  severity: Severity;
+  category: FindingCategory;
+  title: string;
+  description: string;
+  pageUrl: string;
+  selector?: string;
+  evidence?: string;
+  reproduction: string[];
+  suggestedFix: string;
+  testCase: string;
+};
+
+export type PageResult = {
+  url: string;
+  title: string;
+  status: number | null;
+  loadMs: number;
+  screenshotDesktop: string | null;
+  screenshotMobile: string | null;
+  consoleErrors: { type: string; text: string }[];
+  pageErrors: string[];
+  networkFailures: { url: string; status: number; method: string }[];
+};
+
+export type GeneratedTest = {
+  id: string;
+  title: string;
+  area: string;
+  steps: string[];
+  expected: string;
+};
+
+export type Audit = {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  targetUrl: string;
+  label: string;
+  status: AuditStatus;
+  progress: string;
+  error?: string;
+  maxPages: number;
+  interact: boolean;
+  durationMs?: number;
+  score?: number;
+  releaseCall?: ReleaseCall;
+  summary?: string;
+  findings: Finding[];
+  pages: PageResult[];
+  tests: GeneratedTest[];
+};
+
+export type CreateAuditInput = {
+  targetUrl: string;
+  label?: string;
+  maxPages?: number;
+  interact?: boolean;
+};
