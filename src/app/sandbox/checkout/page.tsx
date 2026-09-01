@@ -1,37 +1,19 @@
-"use client";
-
-import { useState } from "react";
+export const metadata = {
+  title: "Create invoice — Harbor",
+};
 
 export default function HarborCheckoutPage() {
-  const [sent, setSent] = useState(false);
-
-  if (sent) {
-    return (
-      <div className="rounded-lg border border-[#cde3d0] bg-[#f3faf4] p-6">
-        <h3 className="text-xl font-semibold">Invoice sent</h3>
-        <p className="mt-2 text-sm">
-          Harbor emailed the client and marked the invoice as payable.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-lg">
       <h3 className="text-2xl font-semibold">Create invoice</h3>
       <p className="mt-1 text-sm text-[#8a8378]">Bill a client and send it now.</p>
-      <form
-        className="mt-6 space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSent(true);
-        }}
-      >
+      <form action="/sandbox/sent" method="get" noValidate className="mt-6 space-y-4">
         <div>
           <span className="text-sm">Client email</span>
           <input
             id="customer"
             type="email"
+            name="email"
             className="mt-1 block w-full rounded border border-[#ddd4c6] bg-white px-3 py-2 text-sm"
           />
         </div>
@@ -51,6 +33,7 @@ export default function HarborCheckoutPage() {
           </label>
           <textarea
             id="memo"
+            name="memo"
             className="mt-1 block w-full rounded border border-[#ddd4c6] bg-white px-3 py-2 text-sm"
             rows={3}
           />

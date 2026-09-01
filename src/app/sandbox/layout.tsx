@@ -9,6 +9,11 @@ export default function HarborLayout({
   return (
     <div className="min-h-full bg-[#f6f3ee] text-[#1c2422]">
       <BootErrors />
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `console.error("Harbor API: GET /v1/tax-rates failed with 500");fetch("/sandbox/missing-data.json");`,
+        }}
+      />
       <header className="bg-[#16332e] text-[#e7efe8]">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
           <Link href="/sandbox" className="flex items-center gap-2 font-medium">
@@ -18,9 +23,21 @@ export default function HarborLayout({
             Harbor
           </Link>
           <nav className="flex items-center gap-5 text-sm">
-            <Link href="/sandbox">Invoices</Link>
-            <Link href="/sandbox/checkout">New invoice</Link>
-            <Link href="/sandbox/reports">Monthly reports</Link>
+            <Link href="/sandbox" className="inline-flex min-h-8 items-center">
+              Invoices
+            </Link>
+            <Link
+              href="/sandbox/checkout"
+              className="inline-flex min-h-8 items-center"
+            >
+              New invoice
+            </Link>
+            <Link
+              href="/sandbox/reports"
+              className="inline-flex min-h-8 items-center"
+            >
+              Monthly reports
+            </Link>
             <Link href="/sandbox/settings" className="text-[10px] leading-none">
               prefs
             </Link>

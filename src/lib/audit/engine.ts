@@ -1,6 +1,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { analyzeAudit, findingFromDom } from "./analyzer";
 import { collectDomIssues } from "./dom-scan";
+import { probeForms, probeSave } from "./probes";
 import { getAudit, saveAudit, screenshotPath } from "./store";
 import type { Audit, Finding, PageResult } from "./types";
 
@@ -65,6 +66,7 @@ export async function runAudit(id: string): Promise<Audit> {
 
     existing.durationMs = Date.now() - started;
     existing.progress = "Writing report";
+    existing.findings = dedupeFindings(existing.findings);
     const analyzed = analyzeAudit(existing);
     Object.assign(existing, analyzed);
     existing.status = "completed";
@@ -108,7 +110,7 @@ async function inspectPage(
   });
   page.on("response", (response) => {
     const status = response.status();
-    if (status >= 400) {
+    if (status >= 400 && !isFrameworkNoise(response.url())) {
       networkFailures.push({
         url: response.url(),
         status,
@@ -125,7 +127,7 @@ async function inspectPage(
       timeout: PAGE_TIMEOUT_MS,
     });
     status = response?.status() ?? null;
-    await delay(700);
+    await delay(900);
   } catch (error) {
     pageErrors.push(error instanceof Error ? error.message : String(error));
   }
@@ -272,83 +274,6 @@ async function inspectPage(
   };
 }
 
-async function probeForms(page: Page, audit: Audit, href: string) {
-  const formCount = await page.locator("form").count();
-  if (formCount === 0) return;
-
-  for (let i = 0; i < Math.min(formCount, 2); i += 1) {
-    const beforeUrl = page.url();
-    const errorsBefore = audit.findings.length;
-    try {
-      const submit = page
-        .locator("form")
-        .nth(i)
-        .locator("button[type=submit], input[type=submit], button:not([type])")
-        .first();
-      if ((await submit.count()) === 0) continue;
-      await submit.click({ timeout: 3000 });
-      await delay(600);
-      const afterUrl = page.url();
-      const bodyText = (await page.locator("body").innerText()).slice(0, 2000);
-      const succeeded =
-        /sent|created|success|thank you|invoice sent/i.test(bodyText) &&
-        !/required|invalid|enter|fill|error/i.test(bodyText);
-
-      if (succeeded) {
-        audit.findings.push({
-          id: crypto.randomUUID(),
-          severity: "critical",
-          category: "functional",
-          title: "Empty form submit is accepted",
-          description:
-            "Probe submitted the form with every field empty and the UI reported success. That is a functional defect: invalid data is treated as a completed action.",
-          pageUrl: href,
-          evidence: bodyText.slice(0, 240),
-          reproduction: [
-            `Open ${href}`,
-            "Leave every field empty",
-            "Activate the primary submit control",
-            "Observe a success state instead of validation",
-          ],
-          suggestedFix:
-            "Validate on the client and the server. Required fields must block submit and name the missing value. Never show success for an empty payload.",
-          testCase:
-            "Submitting an empty form does not create a record and shows a field-level error.",
-        });
-      } else if (afterUrl !== beforeUrl && !afterUrl.includes("#")) {
-        audit.findings.push({
-          id: crypto.randomUUID(),
-          severity: "high",
-          category: "functional",
-          title: "Empty form navigates away",
-          description: `Submitting an empty form moved the browser from ${beforeUrl} to ${afterUrl}. Confirm this is intentional and that the server rejected the payload.`,
-          pageUrl: href,
-          evidence: afterUrl,
-          reproduction: [
-            `Open ${href}`,
-            "Submit the form empty",
-            `Confirm navigation to ${afterUrl}`,
-          ],
-          suggestedFix:
-            "Keep the user on the form when validation fails. If the server must answer, return 400 and re-render errors.",
-          testCase: "Empty submit does not navigate to a success route.",
-        });
-      }
-
-      if (page.url() !== beforeUrl) {
-        await page.goto(beforeUrl, {
-          waitUntil: "domcontentloaded",
-          timeout: PAGE_TIMEOUT_MS,
-        });
-      }
-    } catch {
-      if (audit.findings.length === errorsBefore) {
-        // Interaction failed silently; skip.
-      }
-    }
-  }
-}
-
 async function collectLinks(page: Page, origin: URL) {
   const hrefs = await page.$$eval("a[href]", (anchors) =>
     anchors.map((anchor) => (anchor as HTMLAnchorElement).href),
@@ -413,40 +338,22 @@ function uniqueBy<T>(values: T[], key: (value: T) => string) {
   });
 }
 
-function isNoise(text: string) {
-  return /Download the React DevTools/i.test(text);
+function dedupeFindings(findings: Finding[]) {
+  return uniqueBy(
+    findings,
+    (finding) =>
+      `${finding.title}|${finding.selector ?? ""}|${finding.evidence ?? ""}|${finding.category}`,
+  );
 }
 
-async function probeSave(page: Page, audit: Audit, href: string) {
-  const save = page.getByRole("button", { name: /^save/i }).first();
-  if ((await save.count()) === 0) return;
-  const errorsBefore = audit.findings.filter((f) => f.category === "crash").length;
-  try {
-    await save.click({ timeout: 3000 });
-    await delay(500);
-  } catch {
-    // Click itself can fail if the page crashed — that is the finding.
-  }
-  const errorsAfter = audit.findings.filter((f) => f.category === "crash").length;
-  if (errorsAfter === errorsBefore) {
-    const body = await page.locator("body").innerText().catch(() => "");
-    if (/cannot read properties of undefined|typeerror/i.test(body)) {
-      audit.findings.push({
-        id: crypto.randomUUID(),
-        severity: "critical",
-        category: "crash",
-        title: "Save action crashes the page",
-        description:
-          "Activating Save threw an exception that reached the UI. Users cannot persist settings.",
-        pageUrl: href,
-        evidence: body.slice(0, 240),
-        reproduction: [`Open ${href}`, "Activate Save changes"],
-        suggestedFix:
-          "Null-check the preferences object and show a recoverable error instead of throwing.",
-        testCase: "Save does not throw and either persists or explains the failure.",
-      });
-    }
-  }
+function isNoise(text: string) {
+  return /Download the React DevTools|_next\/hmr|__nextjs_|WebSocket connection|Failed to load resource|Fast Refresh/i.test(
+    text,
+  );
+}
+
+function isFrameworkNoise(url: string) {
+  return /\/_next\/|__nextjs_|\/__webpack|\/hmr/.test(url);
 }
 
 function delay(ms: number) {

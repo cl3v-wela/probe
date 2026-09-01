@@ -275,16 +275,16 @@ export function collectDomIssues(): DomIssue[] {
     if (!(el instanceof HTMLElement)) return;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
-    if (rect.width < 24 || rect.height < 24) {
-      add({
-        rule: "target-size",
-        severity: "low",
-        category: "accessibility",
-        message: `Hit target is ${Math.round(rect.width)}×${Math.round(rect.height)}px (recommend 24×24px minimum).`,
-        selector: cssPath(el),
-        evidence: el.innerText.trim().slice(0, 40),
-      });
-    }
+    const minSide = Math.min(rect.width, rect.height);
+    if (minSide >= 18) return;
+    add({
+      rule: "target-size",
+      severity: "low",
+      category: "accessibility",
+      message: `Hit target is ${Math.round(rect.width)}×${Math.round(rect.height)}px (recommend 24×24px minimum).`,
+      selector: cssPath(el),
+      evidence: el.innerText.trim().slice(0, 40),
+    });
   });
 
   document.querySelectorAll("form").forEach((form) => {

@@ -75,7 +75,7 @@ function writeSummary(
     ? `${Math.round(audit.durationMs / 1000)}s`
     : "this pass";
   const top = findings[0];
-  const crash = findings.find((f) => f.category === "crash");
+  const thrown = findings.find((f) => /uncaught exception/i.test(f.title));
   const functional = findings.find((f) => f.category === "functional");
 
   const headline =
@@ -87,8 +87,8 @@ function writeSummary(
 
   const inventory = `Probe crawled ${pageCount} page${pageCount === 1 ? "" : "s"} in ${duration} and scored the product ${score}/100. Findings: ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`;
 
-  const urgent = crash
-    ? `A runtime exception is reaching the UI: ${crash.title} That is a user-facing failure, not a log line.`
+  const urgent = thrown
+    ? `A runtime exception is reaching the UI: ${thrown.title} That is a user-facing failure, not a log line.`
     : functional
       ? `The most important functional gap is: ${functional.title} ${functional.description}`
       : top

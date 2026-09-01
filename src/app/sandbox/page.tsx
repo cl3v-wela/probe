@@ -16,7 +16,7 @@ export default function HarborHome() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-2xl font-semibold">Invoices</h3>
-          <p className="mt-1 text-sm text-zinc-300">
+          <p className="mt-1 text-sm" style={{ color: "rgb(198, 198, 198)" }}>
             Draft invoices are not visible to clients.
           </p>
         </div>
