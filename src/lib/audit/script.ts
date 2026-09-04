@@ -110,6 +110,9 @@ async function runStep(
   }
   if (step.kind === "click") {
     await clickTarget(page, step.target);
+    if (isSignInTarget(step.target)) {
+      await assertLeftLogin(page);
+    }
     return;
   }
   await fillTarget(page, step.target, step.value);
@@ -121,6 +124,32 @@ function resolveTarget(target: string, origin: URL) {
   } catch {
     throw new Error(`Invalid address: ${target}`);
   }
+}
+
+function isSignInTarget(target: string) {
+  return ["sign in", "signin", "log in", "login", "logon"].includes(
+    normalizeName(target),
+  );
+}
+
+function isLoginUrl(href: string) {
+  try {
+    const url = new URL(href);
+    return /\/login\b/i.test(url.pathname) || /login/i.test(url.hash);
+  } catch {
+    return /\/login\b/i.test(href);
+  }
+}
+
+async function assertLeftLogin(page: Page) {
+  const started = Date.now();
+  while (Date.now() - started < 5000) {
+    if (!isLoginUrl(page.url())) return;
+    await sleep(200);
+  }
+  throw new Error(
+    "Sign-in did not leave the login page. If there is OTP, add a pause after Login and press Continue. Otherwise check the credentials.",
+  );
 }
 
 function looksLikeSelector(target: string) {

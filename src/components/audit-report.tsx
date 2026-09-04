@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   AcceptanceCriterion,
   Audit,
@@ -41,6 +41,22 @@ export function AuditReport({ audit }: { audit: Audit }) {
   const criteria = audit.criteria ?? [];
   const [tab, setTab] = useState<Tab>(criteria.length ? "criteria" : "findings");
   const [severity, setSeverity] = useState<Severity | null>(null);
+  const previousStatus = useRef(audit.status);
+
+  useEffect(() => {
+    const wasLive =
+      previousStatus.current === "queued" ||
+      previousStatus.current === "running" ||
+      previousStatus.current === "waiting";
+    previousStatus.current = audit.status;
+    if (
+      wasLive &&
+      (audit.status === "completed" || audit.status === "stopped") &&
+      (audit.criteria?.length ?? 0) > 0
+    ) {
+      setTab("criteria");
+    }
+  }, [audit.status, audit.criteria?.length]);
 
   if (
     audit.status === "queued" ||
