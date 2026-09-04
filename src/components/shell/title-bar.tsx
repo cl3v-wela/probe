@@ -3,6 +3,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ProbeMark } from "./probe-mark";
 
 /**
  * In-app title bar for the frameless Tauri window. The bar itself is the drag
@@ -47,9 +48,7 @@ export function TitleBar() {
       }`}
     >
       <div className="pointer-events-none flex items-center gap-2">
-        <span className="grid size-4 place-items-center rounded-[3px] bg-[var(--seal)] text-[9px] font-semibold text-[var(--primary-foreground)]">
-          P
-        </span>
+        <ProbeMark className="size-4 rounded-[3px]" />
         <span className="text-xs font-medium tracking-tight text-[var(--chrome-ink)]/80">
           Probe
         </span>

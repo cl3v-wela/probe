@@ -2,10 +2,18 @@ import { chromium, type Browser, type Page } from "playwright";
 import { analyzeAudit, findingFromDom } from "./analyzer";
 import { collectDomIssues } from "./dom-scan";
 import { probeForms, probeSave } from "./probes";
-import { getAudit, saveAudit, screenshotPath } from "./store";
+import { parseScript, runScript, scriptNeedsPause } from "./script";
+import {
+  consumeContinue,
+  getAudit,
+  readRawSteps,
+  saveAudit,
+  screenshotPath,
+} from "./store";
 import type { Audit, Finding, PageResult } from "./types";
 
 const PAGE_TIMEOUT_MS = 20_000;
+const PAUSE_TIMEOUT_MS = 15 * 60 * 1000;
 
 export async function runAudit(id: string): Promise<Audit> {
   const existing = await getAudit(id);
@@ -20,11 +28,51 @@ export async function runAudit(id: string): Promise<Audit> {
   existing.pages = [];
   await saveAudit(existing);
 
+  const rawScript = await readRawSteps(id);
+  const steps = rawScript ? parseScript(rawScript) : [];
+  const headed = Boolean(existing.headed) || scriptNeedsPause(steps);
+
   let browser: Browser | undefined;
   try {
-    browser = await launchBrowser();
+    browser = await launchBrowser(headed);
     const startUrl = new URL(existing.targetUrl);
-    const queue = [startUrl.href];
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    const page = await context.newPage();
+    const runtime = attachRuntime(page);
+
+    existing.progress = `Opening ${shortPath(startUrl.href)}`;
+    await saveAudit(existing);
+    try {
+      await page.goto(startUrl.href, {
+        waitUntil: "domcontentloaded",
+        timeout: PAGE_TIMEOUT_MS,
+      });
+      await delay(400);
+    } catch (error) {
+      runtime.pageErrors.push(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+
+    if (steps.length > 0) {
+      await runScript(
+        page,
+        steps,
+        startUrl,
+        async (label) => {
+          existing.status = "running";
+          existing.progress = `Step ${label}`;
+          await saveAudit(existing);
+        },
+        () => waitForContinue(existing),
+      );
+    }
+
+    const queue = [page.url() || startUrl.href];
+    if (!queue.includes(startUrl.href)) queue.push(startUrl.href);
     const visited = new Set<string>();
 
     while (queue.length > 0 && existing.pages.length < existing.maxPages) {
@@ -32,14 +80,16 @@ export async function runAudit(id: string): Promise<Audit> {
       if (!href || visited.has(href)) continue;
       visited.add(href);
 
+      existing.status = "running";
       existing.progress = `Inspecting ${shortPath(href)}`;
       await saveAudit(existing);
 
       const { result: pageResult, links } = await inspectPage(
-        browser,
+        page,
         existing,
         href,
         startUrl,
+        runtime,
       );
       existing.pages.push(pageResult);
 
@@ -71,15 +121,38 @@ export async function runAudit(id: string): Promise<Audit> {
     await saveAudit(existing);
     return existing;
   } catch (error) {
+    const last = existing.progress;
     existing.status = "failed";
     existing.progress = "Failed";
-    existing.error = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error);
+    existing.error =
+      last && last !== "Failed" && last !== "Writing report"
+        ? `${last}\n${message}`
+        : message;
     existing.durationMs = Date.now() - started;
     await saveAudit(existing);
     return existing;
   } finally {
     await browser?.close().catch(() => undefined);
   }
+}
+
+async function waitForContinue(audit: Audit) {
+  audit.status = "waiting";
+  audit.progress =
+    "Waiting — finish password / OTP in the browser window, then press Continue in Probe.";
+  await saveAudit(audit);
+  const deadline = Date.now() + PAUSE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await consumeContinue(audit.id)) {
+      audit.status = "running";
+      audit.progress = "Continuing after sign-in";
+      await saveAudit(audit);
+      return;
+    }
+    await delay(500);
+  }
+  throw new Error("Timed out waiting for Continue after sign-in / OTP.");
 }
 
 /**
@@ -89,11 +162,12 @@ export async function runAudit(id: string): Promise<Audit> {
  * - "auto": try chrome, then msedge, then the bundled Chromium (desktop app)
  * PROBE_BROWSER_PATH overrides everything with an explicit executable.
  */
-async function launchBrowser(): Promise<Browser> {
+async function launchBrowser(headed: boolean): Promise<Browser> {
   const args = ["--no-sandbox", "--disable-dev-shm-usage"];
+  const launch = { headless: !headed, args };
   const explicit = process.env.PROBE_BROWSER_PATH;
   if (explicit) {
-    return chromium.launch({ headless: true, args, executablePath: explicit });
+    return chromium.launch({ ...launch, executablePath: explicit });
   }
 
   const mode = process.env.PROBE_BROWSER || "bundled";
@@ -107,7 +181,7 @@ async function launchBrowser(): Promise<Browser> {
   let lastError: unknown;
   for (const channel of channels) {
     try {
-      return await chromium.launch({ headless: true, args, channel });
+      return await chromium.launch({ ...launch, channel });
     } catch (error) {
       lastError = error;
     }
@@ -119,51 +193,59 @@ async function launchBrowser(): Promise<Browser> {
   );
 }
 
-async function inspectPage(
-  browser: Browser,
-  audit: Audit,
-  href: string,
-  origin: URL,
-): Promise<{ result: PageResult; links: string[] }> {
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-    ignoreHTTPSErrors: true,
-  });
-  const page = await context.newPage();
-  const consoleErrors: PageResult["consoleErrors"] = [];
-  const pageErrors: string[] = [];
-  const networkFailures: PageResult["networkFailures"] = [];
+type Runtime = {
+  consoleErrors: PageResult["consoleErrors"];
+  pageErrors: string[];
+  networkFailures: PageResult["networkFailures"];
+};
 
+function attachRuntime(page: Page): Runtime {
+  const runtime: Runtime = {
+    consoleErrors: [],
+    pageErrors: [],
+    networkFailures: [],
+  };
   page.on("console", (msg) => {
     if (msg.type() === "error") {
-      consoleErrors.push({ type: msg.type(), text: msg.text() });
+      runtime.consoleErrors.push({ type: msg.type(), text: msg.text() });
     }
   });
   page.on("pageerror", (error) => {
-    pageErrors.push(error.message);
+    runtime.pageErrors.push(error.message);
   });
   page.on("response", (response) => {
     const status = response.status();
     if (status >= 400 && !isFrameworkNoise(response.url())) {
-      networkFailures.push({
+      runtime.networkFailures.push({
         url: response.url(),
         status,
         method: response.request().method(),
       });
     }
   });
+  return runtime;
+}
 
+async function inspectPage(
+  page: Page,
+  audit: Audit,
+  href: string,
+  origin: URL,
+  runtime: Runtime,
+): Promise<{ result: PageResult; links: string[] }> {
   const loadStarted = Date.now();
   let status: number | null = null;
   try {
-    const response = await page.goto(href, {
-      waitUntil: "domcontentloaded",
-      timeout: PAGE_TIMEOUT_MS,
-    });
-    status = response?.status() ?? null;
+    if (page.url() !== href) {
+      const response = await page.goto(href, {
+        waitUntil: "domcontentloaded",
+        timeout: PAGE_TIMEOUT_MS,
+      });
+      status = response?.status() ?? null;
+    }
     await delay(900);
   } catch (error) {
-    pageErrors.push(error instanceof Error ? error.message : String(error));
+    runtime.pageErrors.push(error instanceof Error ? error.message : String(error));
   }
 
   const loadMs = Date.now() - loadStarted;
@@ -173,7 +255,7 @@ async function inspectPage(
   const recordedNetwork = new Set<string>();
 
   function flushRuntime(idle: boolean) {
-    for (const message of unique(pageErrors)) {
+    for (const message of unique(runtime.pageErrors)) {
       if (recordedPageErrors.has(message)) continue;
       recordedPageErrors.add(message);
       audit.findings.push({
@@ -195,7 +277,7 @@ async function inspectPage(
       });
     }
 
-    for (const entry of uniqueBy(consoleErrors, (item) => item.text)) {
+    for (const entry of uniqueBy(runtime.consoleErrors, (item) => item.text)) {
       if (isNoise(entry.text) || recordedConsole.has(entry.text)) continue;
       recordedConsole.add(entry.text);
       audit.findings.push({
@@ -222,7 +304,7 @@ async function inspectPage(
     }
 
     for (const failure of uniqueBy(
-      networkFailures,
+      runtime.networkFailures,
       (item) => `${item.status}:${item.url}`,
     )) {
       const key = `${itemKey(failure)}`;
@@ -286,12 +368,12 @@ async function inspectPage(
       fullPage: false,
     });
     screenshotMobile = mobileName;
+    await page.setViewportSize({ width: 1280, height: 800 });
   } catch {
     // Screenshots are evidence, not a reason to fail the audit.
   }
 
   const links = await collectLinks(page, origin).catch(() => [] as string[]);
-  await context.close();
   return {
     result: {
       url: href,
@@ -300,9 +382,9 @@ async function inspectPage(
       loadMs,
       screenshotDesktop,
       screenshotMobile,
-      consoleErrors,
-      pageErrors,
-      networkFailures,
+      consoleErrors: [...runtime.consoleErrors],
+      pageErrors: [...runtime.pageErrors],
+      networkFailures: [...runtime.networkFailures],
     },
     links,
   };

@@ -10,6 +10,7 @@ import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import {
   summarizeAudit,
   summarizePlan,
+  type DraftStepsInput,
   type ProbeBackend,
   type StartAuditInput,
 } from "./types";
@@ -48,6 +49,15 @@ export function createTauriBackend(): ProbeBackend {
     },
     startAudit(input: StartAuditInput) {
       return invoke<Audit>("start_audit", { input });
+    },
+    continueAudit(id) {
+      return invoke<void>("continue_audit", { id });
+    },
+    rerunAudit(id) {
+      return invoke<Audit>("rerun_audit", { id });
+    },
+    draftSteps(input: DraftStepsInput) {
+      return invoke<string>("draft_steps", { input });
     },
     async listPlans() {
       const plans = await invoke<DesktopPlan[]>("list_plans");

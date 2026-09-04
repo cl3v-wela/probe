@@ -2,6 +2,7 @@ import type { Audit } from "@/lib/audit/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import type {
   AuditSummary,
+  DraftStepsInput,
   PlanSummary,
   ProbeBackend,
   StartAuditInput,
@@ -41,6 +42,15 @@ export function createWebBackend(): ProbeBackend {
     getAudit: (id) => getOrNull<Audit>(`/api/audits/${id}`),
     startAudit: (input: StartAuditInput) =>
       postJson<Audit>("/api/audits", input),
+    continueAudit: (id) =>
+      postJson<{ ok: boolean }>(`/api/audits/${id}/continue`, {}).then(
+        () => undefined,
+      ),
+    rerunAudit: (id) => postJson<Audit>(`/api/audits/${id}/rerun`, {}),
+    draftSteps: (input: DraftStepsInput) =>
+      postJson<{ script: string }>("/api/ai/draft-steps", input).then(
+        (body) => body.script,
+      ),
     listPlans: () =>
       fetch("/api/plans", { cache: "no-store" }).then((r) =>
         readJson<PlanSummary[]>(r),

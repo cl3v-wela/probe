@@ -12,6 +12,8 @@ type AuditBody = {
   maxPages?: number;
   interact?: boolean;
   label?: string;
+  script?: string;
+  headed?: boolean;
 };
 
 async function readBody(req: Request): Promise<AuditBody> {
@@ -23,6 +25,8 @@ async function readBody(req: Request): Promise<AuditBody> {
       maxPages: Number(form.get("maxPages") || 4),
       interact: form.get("interact") !== "0",
       label: String(form.get("label") || "") || undefined,
+      script: String(form.get("script") || "") || undefined,
+      headed: form.get("headed") === "1" || form.get("headed") === "on",
     };
   }
   return (await req.json()) as AuditBody;
@@ -73,12 +77,21 @@ export async function POST(req: Request) {
     return Response.json({ error: message }, { status: 400 });
   }
 
-  const audit = await createAudit({
-    targetUrl,
-    label,
-    maxPages: body.maxPages,
-    interact: body.interact,
-  });
+  let audit;
+  try {
+    audit = await createAudit({
+      targetUrl,
+      label,
+      maxPages: body.maxPages,
+      interact: body.interact,
+      script: body.script,
+      headed: body.headed,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid steps";
+    if (form) return redirectTo(req, "/", message);
+    return Response.json({ error: message }, { status: 400 });
+  }
 
   void runAudit(audit.id);
 

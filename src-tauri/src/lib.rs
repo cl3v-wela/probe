@@ -2,7 +2,7 @@ mod crawler;
 mod sandbox;
 mod store;
 
-use crawler::StartAuditInput;
+use crawler::{DraftStepsInput, StartAuditInput};
 use serde_json::Value;
 use std::path::PathBuf;
 use tauri::{Manager, State};
@@ -81,6 +81,76 @@ async fn start_audit(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn continue_audit(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    store::request_continue(&state.data_dir, &id)
+}
+
+#[tauri::command]
+async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let previous = store::get_audit(&state.data_dir, &id).ok_or("Audit not found")?;
+    let url = previous
+        .get("targetUrl")
+        .and_then(Value::as_str)
+        .filter(|url| !url.trim().is_empty())
+        .ok_or("This inspection has no URL.")?
+        .to_string();
+    let script = store::raw_steps(&state.data_dir, &id).or_else(|| {
+        previous
+            .get("script")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    if script
+        .as_deref()
+        .is_some_and(|body| body.contains("[redacted]"))
+    {
+        return Err(
+            "This run did not keep the password. Edit the steps, then inspect again.".into(),
+        );
+    }
+    let input = StartAuditInput {
+        source: "url".into(),
+        url: Some(url.clone()),
+        max_pages: previous
+            .get("maxPages")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
+        interact: previous.get("interact").and_then(Value::as_bool),
+        label: previous
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        script,
+        headed: previous.get("headed").and_then(Value::as_bool),
+    };
+
+    let node = crawler::find_node().ok_or(crawler::NODE_MISSING)?;
+    let crawler_dir = state.crawler_dir.clone();
+    let data_dir = state.data_dir.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        crawler::start(&node, &crawler_dir, &data_dir, &url, &input)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn draft_steps(
+    state: State<'_, AppState>,
+    input: DraftStepsInput,
+) -> Result<String, String> {
+    let node = crawler::find_node().ok_or(crawler::NODE_MISSING)?;
+    let crawler_dir = state.crawler_dir.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        crawler::draft_steps(&node, &crawler_dir, &input)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn crawler_dir(app: &tauri::App) -> PathBuf {
     if cfg!(debug_assertions) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crawler")
@@ -120,6 +190,9 @@ pub fn run() {
             get_plan,
             save_plan,
             start_audit,
+            continue_audit,
+            rerun_audit,
+            draft_steps,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Probe");

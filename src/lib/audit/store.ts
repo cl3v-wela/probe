@@ -1,7 +1,8 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Audit, CreateAuditInput } from "./types";
 import { dataRoot } from "../data-dir";
+import { parseScript, redactScript, scriptNeedsPause } from "./script-lang";
 
 const ROOT = path.join(dataRoot(), "audits");
 
@@ -20,6 +21,9 @@ export function screenshotPath(id: string, filename: string) {
 export async function createAudit(input: CreateAuditInput): Promise<Audit> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+  const rawScript = input.script?.trim() || "";
+  const steps = rawScript ? parseScript(rawScript) : [];
+  const headed = Boolean(input.headed) || scriptNeedsPause(steps);
   const audit: Audit = {
     id,
     createdAt: now,
@@ -30,12 +34,69 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
     progress: "Queued",
     maxPages: clamp(input.maxPages ?? 4, 1, 8),
     interact: input.interact ?? true,
+    script: rawScript ? redactScript(rawScript) : undefined,
+    headed,
     findings: [],
     pages: [],
     tests: [],
   };
   await saveAudit(audit);
+  if (rawScript) {
+    await writeFile(rawStepsFile(id), rawScript, "utf8");
+  }
   return audit;
+}
+
+export async function scriptForRerun(id: string): Promise<string | undefined> {
+  const raw = await readRawSteps(id);
+  if (raw?.trim()) return raw;
+  const audit = await getAudit(id);
+  const script = audit?.script?.trim();
+  if (script?.includes("[redacted]")) {
+    throw new Error(
+      "This run did not keep the password. Edit the steps, then inspect again.",
+    );
+  }
+  return script || undefined;
+}
+
+export async function readRawSteps(id: string): Promise<string | null> {
+  try {
+    return await readFile(rawStepsFile(id), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+export async function clearRawSteps(id: string): Promise<void> {
+  await unlink(rawStepsFile(id)).catch(() => undefined);
+}
+
+export async function requestContinue(id: string): Promise<void> {
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Audit not found");
+  if (audit.status !== "waiting") {
+    throw new Error("This inspection is not waiting for you.");
+  }
+  await mkdir(auditDir(id), { recursive: true });
+  await writeFile(continueFile(id), "1", "utf8");
+}
+
+export async function consumeContinue(id: string): Promise<boolean> {
+  try {
+    await unlink(continueFile(id));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function rawStepsFile(id: string) {
+  return path.join(auditDir(id), "steps.raw.txt");
+}
+
+function continueFile(id: string) {
+  return path.join(auditDir(id), "continue");
 }
 
 export async function saveAudit(audit: Audit): Promise<void> {

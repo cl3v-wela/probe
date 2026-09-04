@@ -9,7 +9,12 @@ export type FindingCategory =
   | "performance"
   | "security";
 
-export type AuditStatus = "queued" | "running" | "completed" | "failed";
+export type AuditStatus =
+  | "queued"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed";
 
 export type ReleaseCall = "block" | "caution" | "ship";
 
@@ -58,6 +63,9 @@ export type Audit = {
   error?: string;
   maxPages: number;
   interact: boolean;
+  /** Redacted copy of the user's script. Secrets are not stored here. */
+  script?: string;
+  headed?: boolean;
   durationMs?: number;
   score?: number;
   releaseCall?: ReleaseCall;
@@ -72,4 +80,6 @@ export type CreateAuditInput = {
   label?: string;
   maxPages?: number;
   interact?: boolean;
+  script?: string;
+  headed?: boolean;
 };

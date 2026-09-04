@@ -26,12 +26,22 @@ export type PlanSummary = {
   caseCount: number;
 };
 
+export type DraftStepsInput = {
+  url: string;
+  goal: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+};
+
 export type StartAuditInput = {
   source: "demo" | "url";
   url?: string;
   maxPages?: number;
   interact?: boolean;
   label?: string;
+  script?: string;
+  headed?: boolean;
 };
 
 /**
@@ -44,6 +54,9 @@ export interface ProbeBackend {
   listAudits(): Promise<AuditSummary[]>;
   getAudit(id: string): Promise<Audit | null>;
   startAudit(input: StartAuditInput): Promise<Audit>;
+  continueAudit(id: string): Promise<void>;
+  rerunAudit(id: string): Promise<Audit>;
+  draftSteps(input: DraftStepsInput): Promise<string>;
   listPlans(): Promise<PlanSummary[]>;
   getPlan(id: string): Promise<DesktopPlan | null>;
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;

@@ -1,8 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { readAiSettings } from "@/lib/ai/config";
+import { takeAuditDraft } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
+
+const SCRIPT_HINT = `goto /login
+fill Email you@company.com
+fill Password hunter2
+click Sign in
+pause
+go to Enrollees`;
 
 export function WebAuditForm() {
   return (
@@ -22,8 +32,40 @@ function FormWithUrlError() {
 function Form({ initialError }: { initialError?: string }) {
   const router = useRouter();
   const [url, setUrl] = useState("");
+  const [goal, setGoal] = useState("");
+  const [script, setScript] = useState("");
+  const [headed, setHeaded] = useState(false);
   const [error, setError] = useState<string | undefined>(initialError);
-  const [busy, setBusy] = useState<"url" | "demo" | null>(null);
+  const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
+
+  useEffect(() => {
+    const draft = takeAuditDraft();
+    if (!draft) return;
+    setUrl(draft.url);
+    setScript(draft.script);
+    setHeaded(draft.headed);
+  }, []);
+
+  async function draft() {
+    setBusy("draft");
+    setError(undefined);
+    try {
+      const ai = readAiSettings();
+      const next = await backend().draftSteps({
+        url,
+        goal,
+        apiKey: ai.apiKey,
+        baseUrl: ai.baseUrl,
+        model: ai.model,
+      });
+      setScript(next);
+      if (/\bpause\b/i.test(next)) setHeaded(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function start(source: "url" | "demo", event: FormEvent) {
     event.preventDefault();
@@ -35,6 +77,8 @@ function Form({ initialError }: { initialError?: string }) {
         url: source === "url" ? url : undefined,
         maxPages: 4,
         interact: true,
+        script: source === "url" ? script : undefined,
+        headed: source === "url" ? headed : false,
       });
       router.push(`/audits?id=${audit.id}`);
     } catch (caught) {
@@ -44,9 +88,10 @@ function Form({ initialError }: { initialError?: string }) {
   }
 
   return (
-    <div className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)]">
-      <div className="flex items-center gap-2 px-3 py-1.5">
+    <div className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-1.5">
+      <div className="flex items-center gap-2">
         <form
+          id="inspect-form"
           action="/api/audits"
           method="post"
           onSubmit={(event) => start("url", event)}
@@ -86,8 +131,62 @@ function Form({ initialError }: { initialError?: string }) {
           </button>
         </form>
       </div>
+      <label className="mt-1.5 flex items-center gap-2 text-[12px] text-muted-foreground">
+        <input
+          type="checkbox"
+          name="headed"
+          value="1"
+          form="inspect-form"
+          checked={headed}
+          onChange={(event) => setHeaded(event.target.checked)}
+          className="size-3.5 accent-[var(--seal)]"
+        />
+        Visible browser for sign-in / OTP
+      </label>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <label htmlFor="audit-goal" className="text-[12px] text-muted-foreground">
+          What should Probe do?
+        </label>
+        <Link
+          href="/settings"
+          className="text-[12px] text-muted-foreground underline-offset-2 hover:underline"
+        >
+          API key
+        </Link>
+      </div>
+      <div className="mt-1 flex gap-2">
+        <textarea
+          id="audit-goal"
+          rows={2}
+          value={goal}
+          onChange={(event) => setGoal(event.target.value)}
+          placeholder="Sign in as you@company.com, wait for the OTP, then open Enrollees."
+          className="min-h-12 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+        />
+        <button
+          type="button"
+          className="probe-btn self-start"
+          disabled={busy !== null}
+          onClick={() => void draft()}
+        >
+          {busy === "draft" ? "Drafting…" : "Draft steps"}
+        </button>
+      </div>
+      <label htmlFor="audit-script" className="mt-1.5 block text-[12px] text-muted-foreground">
+        Steps — one per line: goto, go to, click, fill, wait, pause
+      </label>
+      <textarea
+        id="audit-script"
+        name="script"
+        form="inspect-form"
+        rows={6}
+        value={script}
+        onChange={(event) => setScript(event.target.value)}
+        placeholder={SCRIPT_HINT}
+        className="mt-1 min-h-28 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+      />
       {error ? (
-        <p className="px-3 pb-1.5 text-[12px] text-destructive" role="alert">
+        <p className="mt-1.5 text-[12px] text-destructive" role="alert">
           {error}
         </p>
       ) : null}

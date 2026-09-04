@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Audit } from "@/lib/audit/types";
+import { writeAuditDraft } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
 import { AuditReport } from "./audit-report";
@@ -50,7 +51,11 @@ function AuditLoader({ id }: { id: string }) {
         }
         setState({ phase: "ready", audit });
         // The crawler writes progress to disk; keep re-reading until it settles.
-        if (audit.status === "queued" || audit.status === "running") {
+        if (
+          audit.status === "queued" ||
+          audit.status === "running" ||
+          audit.status === "waiting"
+        ) {
           timer = setTimeout(tick, POLL_MS);
         }
       } catch (caught) {
@@ -91,10 +96,10 @@ function AuditLoader({ id }: { id: string }) {
         title={audit.label}
         description={meta}
         actions={
-          audit.status === "completed" ? (
-            <ExportMarkdownButton kind="audit" id={audit.id}>
-              Export
-            </ExportMarkdownButton>
+          audit.status === "waiting" ? (
+            <ContinueButton id={audit.id} />
+          ) : audit.status === "completed" || audit.status === "failed" ? (
+            <AuditActions audit={audit} />
           ) : null
         }
       >
@@ -112,5 +117,78 @@ function AuditLoader({ id }: { id: string }) {
         </Link>
       </EmptyPane>
     </Screen>
+  );
+}
+
+function AuditActions({ audit }: { audit: Audit }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function edit() {
+    writeAuditDraft({
+      url: audit.targetUrl,
+      script: audit.script ?? "",
+      headed: Boolean(audit.headed),
+    });
+    router.push("/");
+  }
+
+  async function runAgain() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await backend().rerunAudit(audit.id);
+      router.push(`/audits?id=${next.id}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-1.5">
+      {error ? (
+        <span className="max-w-56 truncate text-[12px] text-destructive">{error}</span>
+      ) : null}
+      {audit.status === "completed" ? (
+        <ExportMarkdownButton kind="audit" id={audit.id}>
+          Export
+        </ExportMarkdownButton>
+      ) : null}
+      <button type="button" className="probe-btn" onClick={edit}>
+        Edit
+      </button>
+      <button type="button" className="probe-btn-primary" disabled={busy} onClick={() => void runAgain()}>
+        {busy ? "Starting…" : "Run again"}
+      </button>
+    </span>
+  );
+}
+
+function ContinueButton({ id }: { id: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function resume() {
+    setBusy(true);
+    setError(null);
+    try {
+      await backend().continueAudit(id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-2">
+      {error ? (
+        <span className="text-[12px] text-destructive">{error}</span>
+      ) : null}
+      <button type="button" className="probe-btn-primary" disabled={busy} onClick={() => void resume()}>
+        {busy ? "Resuming…" : "Continue"}
+      </button>
+    </span>
   );
 }

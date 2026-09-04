@@ -5,7 +5,8 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { DemoProductLink } from "@/components/demo-product-link";
-import { backend, type AuditSummary, type PlanSummary } from "@/lib/backend";
+import { ProbeMark } from "@/components/shell/probe-mark";
+import { backend, IS_TAURI, type AuditSummary, type PlanSummary } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -40,7 +41,10 @@ export function Sidebar() {
       if (a) setAudits(a);
       if (p) setPlans(p);
       const busy = a?.some(
-        (audit) => audit.status === "queued" || audit.status === "running",
+        (audit) =>
+          audit.status === "queued" ||
+          audit.status === "running" ||
+          audit.status === "waiting",
       );
       if (busy) timer = setTimeout(load, POLL_MS);
     }
@@ -58,6 +62,12 @@ export function Sidebar() {
 
   return (
     <aside className="probe-chrome flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+      {IS_TAURI ? null : (
+        <div className="flex h-9 items-center gap-2 border-b border-sidebar-border px-2.5">
+          <ProbeMark className="size-4 rounded-[3px]" />
+          <span className="text-xs font-medium tracking-tight">Probe</span>
+        </div>
+      )}
       <nav className="flex flex-col gap-px p-1.5" aria-label="Sections">
         <Link href="/" className={navItem} aria-current={onWeb ? "page" : undefined}>
           <Globe className="size-3.5 text-[var(--seal)]" strokeWidth={1.75} />
@@ -79,22 +89,20 @@ export function Sidebar() {
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1.5 pb-2">
         <Group title="Inspections" empty="None yet">
-          {audits.slice(0, RECENT_LIMIT).map((audit) => (
-            <RecentLink
-              key={audit.id}
-              href={`/audits?id=${audit.id}`}
-              active={pathname === "/audits" && activeId === audit.id}
-              title={audit.label}
-              meta={
-                audit.status === "completed"
-                  ? `${audit.score} · ${formatDate(audit.createdAt)}`
-                  : audit.status === "failed"
-                    ? "Failed"
-                    : "Running…"
-              }
-              dot={<AuditDot audit={audit} />}
-            />
-          ))}
+          {audits.slice(0, RECENT_LIMIT).map((audit) => {
+            const row = inspectionRow(audit);
+            return (
+              <RecentLink
+                key={audit.id}
+                href={`/audits?id=${audit.id}`}
+                active={pathname === "/audits" && activeId === audit.id}
+                title={audit.label}
+                mark={row.mark}
+                meta={row.meta}
+                tone={row.tone}
+              />
+            );
+          })}
         </Group>
         <Group title="Playbooks" empty="None yet">
           {plans.slice(0, RECENT_LIMIT).map((plan) => (
@@ -103,7 +111,8 @@ export function Sidebar() {
               href={`/plans/view?id=${plan.id}`}
               active={pathname === "/plans/view" && activeId === plan.id}
               title={plan.appName}
-              meta={`${plan.platform} · ${plan.caseCount} cases`}
+              mark={String(plan.caseCount)}
+              meta={plan.platform}
             />
           ))}
         </Group>
@@ -146,50 +155,103 @@ function Group({
   );
 }
 
+function inspectionRow(audit: AuditSummary) {
+  if (audit.status === "completed") {
+    const tone =
+      audit.releaseCall === "ship"
+        ? "ship"
+        : audit.releaseCall === "caution"
+          ? "caution"
+          : audit.releaseCall === "block"
+            ? "block"
+            : "done";
+    return {
+      mark: String(audit.score ?? "—"),
+      meta: formatDate(audit.createdAt),
+      tone,
+    };
+  }
+  if (audit.status === "failed") {
+    return {
+      mark: "Failed",
+      meta: formatDate(audit.createdAt),
+      tone: "fail" as const,
+    };
+  }
+  if (audit.status === "waiting") {
+    return { mark: "…", meta: "Waiting", tone: "live" as const };
+  }
+  return { mark: "…", meta: "Running", tone: "live" as const };
+}
+
+const TONE = {
+  done: {
+    rail: "border-l-transparent",
+    mark: "text-sidebar-foreground/55",
+  },
+  live: {
+    rail: "border-l-[var(--seal)]",
+    mark: "text-[var(--seal)]",
+  },
+  fail: {
+    rail: "border-l-red-400",
+    mark: "text-red-400",
+  },
+  block: {
+    rail: "border-l-red-400",
+    mark: "text-red-400",
+  },
+  caution: {
+    rail: "border-l-amber-400",
+    mark: "text-amber-400",
+  },
+  ship: {
+    rail: "border-l-emerald-500",
+    mark: "text-emerald-500",
+  },
+} as const;
+
+type Tone = keyof typeof TONE;
+
 function RecentLink({
   href,
   active,
   title,
+  mark,
   meta,
-  dot,
+  tone = "done",
 }: {
   href: string;
   active: boolean;
   title: string;
+  mark: string;
   meta: string;
-  dot?: ReactNode;
+  tone?: Tone;
 }) {
+  const color = TONE[tone];
   return (
     <li>
       <Link
         href={href}
         aria-current={active ? "page" : undefined}
-        className="flex items-center gap-2 rounded-[3px] px-2 py-1 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)_2.75rem] items-baseline gap-x-2 border-l-2 py-1 pr-2 pl-1.5 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent",
+          color.rail,
+        )}
       >
-        {dot ?? <span className="size-1.5 shrink-0 rounded-full bg-sidebar-foreground/30" />}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] leading-4">{title}</span>
-          <span className="block truncate text-[11px] leading-4 text-sidebar-foreground/50">
-            {meta}
-          </span>
+        <span className="truncate text-[13px] leading-4">{title}</span>
+        <span
+          className={cn(
+            "text-right text-[11px] leading-4 tabular-nums",
+            color.mark,
+          )}
+        >
+          {mark}
+        </span>
+        <span className="col-span-2 truncate text-[11px] leading-4 text-sidebar-foreground/50">
+          {meta}
         </span>
       </Link>
     </li>
   );
-}
-
-function AuditDot({ audit }: { audit: AuditSummary }) {
-  if (audit.status === "queued" || audit.status === "running") {
-    return <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--seal)]" />;
-  }
-  if (audit.status === "failed") {
-    return <span className="size-1.5 shrink-0 rounded-full bg-sidebar-foreground/30" />;
-  }
-  const color =
-    audit.releaseCall === "ship"
-      ? "bg-emerald-600"
-      : audit.releaseCall === "caution"
-        ? "bg-amber-500"
-        : "bg-red-600";
-  return <span className={cn("size-1.5 shrink-0 rounded-full", color)} />;
 }

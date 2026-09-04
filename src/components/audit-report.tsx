@@ -18,7 +18,11 @@ type Tab = "findings" | "pages" | "tests";
 export function AuditReport({ audit }: { audit: Audit }) {
   const [tab, setTab] = useState<Tab>("findings");
 
-  if (audit.status === "queued" || audit.status === "running") {
+  if (
+    audit.status === "queued" ||
+    audit.status === "running" ||
+    audit.status === "waiting"
+  ) {
     return (
       <div className="flex flex-col gap-2 px-3 py-3">
         <p className="break-all text-[12px] text-muted-foreground">{audit.targetUrl}</p>
@@ -26,19 +30,35 @@ export function AuditReport({ audit }: { audit: Audit }) {
           <div className="h-full w-1/2 bg-[var(--seal)]" />
         </div>
         <p className="text-[13px]">{audit.progress}</p>
+        {audit.status === "waiting" ? (
+          <p className="text-[12px] text-muted-foreground">
+            A Chromium window is open. Complete password and OTP there, then
+            press Continue. Probe does not read your phone or authenticator.
+          </p>
+        ) : null}
+        {audit.script ? (
+          <pre className="mt-1 overflow-x-auto bg-muted px-2 py-1.5 font-mono text-[12px] leading-4">
+            {audit.script}
+          </pre>
+        ) : null}
       </div>
     );
   }
 
   if (audit.status === "failed") {
     return (
-      <div className="px-3 py-3">
-        <p className="text-[13px] text-muted-foreground">
+      <div className="flex flex-col">
+        <p className="border-b border-[var(--rule)] px-3 py-2 text-[13px] text-muted-foreground">
           Could not finish {audit.targetUrl}.
         </p>
-        <pre className="mt-2 overflow-x-auto bg-destructive/10 px-2 py-1.5 font-mono text-[12px] text-destructive">
+        <pre className="whitespace-pre-wrap border-b border-[var(--rule)] bg-destructive/10 px-3 py-2 font-mono text-[12px] leading-5 text-destructive">
           {audit.error || "Unknown error"}
         </pre>
+        {audit.script ? (
+          <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-[12px] leading-5 text-muted-foreground">
+            {audit.script}
+          </pre>
+        ) : null}
       </div>
     );
   }
@@ -70,6 +90,12 @@ export function AuditReport({ audit }: { audit: Audit }) {
         <p className="border-b border-[var(--rule)] px-3 py-2 text-[13px] leading-5">
           {audit.summary}
         </p>
+      ) : null}
+
+      {audit.script ? (
+        <pre className="border-b border-[var(--rule)] bg-muted/40 px-3 py-2 font-mono text-[12px] leading-4">
+          {audit.script}
+        </pre>
       ) : null}
 
       <div className="probe-chrome flex items-center gap-2 border-b border-[var(--rule)] px-3 py-1.5">

@@ -82,6 +82,28 @@ pub fn list_plans(data_dir: &Path) -> Vec<Value> {
     plans
 }
 
+pub fn raw_steps(data_dir: &Path, id: &str) -> Option<String> {
+    if !is_safe_id(id) {
+        return None;
+    }
+    fs::read_to_string(audits_dir(data_dir).join(id).join("steps.raw.txt"))
+        .ok()
+        .map(|body| body.trim().to_string())
+        .filter(|body| !body.is_empty())
+}
+
+pub fn request_continue(data_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_safe_id(id) {
+        return Err("Invalid audit id".into());
+    }
+    let dir = audits_dir(data_dir).join(id);
+    if !dir.join("audit.json").is_file() {
+        return Err("Audit not found".into());
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("continue"), "1").map_err(|e| e.to_string())
+}
+
 pub fn save_plan(data_dir: &Path, plan: &Value) -> Result<(), String> {
     let id = plan
         .get("id")

@@ -77,9 +77,11 @@ function AuditTable({ audits }: { audits: AuditSummary[] }) {
             <td className="text-muted-foreground">
               {audit.status === "completed"
                 ? releaseCopy(audit.releaseCall)
-                : audit.status === "queued" || audit.status === "running"
-                  ? "Running"
-                  : "Failed"}
+                : audit.status === "waiting"
+                  ? "Waiting"
+                  : audit.status === "queued" || audit.status === "running"
+                    ? "Running"
+                    : "Failed"}
             </td>
             <td>{audit.status === "completed" ? audit.score : "—"}</td>
             <td>{audit.status === "completed" ? audit.findingCount : "—"}</td>

@@ -6,6 +6,7 @@
  * then leaves this process alone. Progress is written to the audit file on
  * disk, which the UI polls, so nothing else has to cross the process boundary.
  */
+import { draftInspectionSteps } from "@/lib/ai/draft";
 import { runAudit } from "@/lib/audit/engine";
 import { createAudit } from "@/lib/audit/store";
 import { parseHttpUrl } from "@/lib/urls";
@@ -15,6 +16,12 @@ type Args = {
   label?: string;
   maxPages?: number;
   interact?: boolean;
+  script?: string;
+  headed?: boolean;
+  draft?: boolean;
+  goal?: string;
+  aiBase?: string;
+  aiModel?: string;
 };
 
 function parseArgs(argv: string[]): Args {
@@ -39,6 +46,29 @@ function parseArgs(argv: string[]): Args {
         args.interact = value !== "0" && value !== "false";
         index += 1;
         break;
+      case "--script":
+        args.script = value;
+        index += 1;
+        break;
+      case "--headed":
+        args.headed = value !== "0" && value !== "false";
+        index += 1;
+        break;
+      case "--draft-steps":
+        args.draft = true;
+        break;
+      case "--goal":
+        args.goal = value;
+        index += 1;
+        break;
+      case "--ai-base":
+        args.aiBase = value;
+        index += 1;
+        break;
+      case "--ai-model":
+        args.aiModel = value;
+        index += 1;
+        break;
       default:
         break;
     }
@@ -52,6 +82,23 @@ function emit(payload: unknown) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.draft) {
+    try {
+      const script = await draftInspectionSteps({
+        url: args.url || "",
+        goal: args.goal || process.env.PROBE_AI_GOAL || "",
+        apiKey: process.env.PROBE_AI_KEY,
+        baseUrl: args.aiBase || process.env.PROBE_AI_BASE,
+        model: args.aiModel || process.env.PROBE_AI_MODEL,
+      });
+      emit({ script });
+    } catch (error) {
+      emit({ error: error instanceof Error ? error.message : "Could not draft steps" });
+      process.exit(1);
+    }
+    return;
+  }
+
   if (!args.url?.trim()) {
     emit({ error: "Paste a URL to inspect." });
     process.exit(1);
@@ -65,12 +112,20 @@ async function main() {
     process.exit(1);
   }
 
-  const audit = await createAudit({
-    targetUrl,
-    label: args.label,
-    maxPages: Number.isFinite(args.maxPages) ? args.maxPages : undefined,
-    interact: args.interact,
-  });
+  let audit;
+  try {
+    audit = await createAudit({
+      targetUrl,
+      label: args.label,
+      maxPages: Number.isFinite(args.maxPages) ? args.maxPages : undefined,
+      interact: args.interact,
+      script: args.script,
+      headed: args.headed,
+    });
+  } catch (error) {
+    emit({ error: error instanceof Error ? error.message : "Invalid steps" });
+    process.exit(1);
+  }
   emit(audit);
 
   await runAudit(audit.id);

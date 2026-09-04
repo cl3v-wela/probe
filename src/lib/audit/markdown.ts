@@ -11,6 +11,14 @@ export function auditToMarkdown(audit: Audit) {
   lines.push(`- Call: ${releaseCopy(audit.releaseCall)}`);
   lines.push(`- Pages: ${audit.pages.length}`);
   lines.push("");
+  if (audit.script) {
+    lines.push("## Steps");
+    lines.push("");
+    lines.push("```");
+    lines.push(audit.script);
+    lines.push("```");
+    lines.push("");
+  }
   if (audit.summary) {
     lines.push("## Summary");
     lines.push("");
