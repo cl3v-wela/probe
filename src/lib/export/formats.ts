@@ -23,3 +23,11 @@ export const EXPORT_META: Record<
 export function isExportFormat(value: string | null | undefined): value is ExportFormat {
   return EXPORT_FORMATS.includes(value as ExportFormat);
 }
+
+export const EXPORT_SCOPES = ["acceptance", "full"] as const;
+
+export type ExportScope = (typeof EXPORT_SCOPES)[number];
+
+export function isExportScope(value: string | null | undefined): value is ExportScope {
+  return EXPORT_SCOPES.includes(value as ExportScope);
+}

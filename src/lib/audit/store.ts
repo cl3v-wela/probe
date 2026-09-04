@@ -1,6 +1,14 @@
-import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
-import type { Audit, CreateAuditInput } from "./types";
+import type { Audit, CreateAuditInput, UpdateAuditInput } from "./types";
 import { dataRoot } from "../data-dir";
 import { parseScript, redactScript, scriptNeedsPause } from "./script-lang";
 
@@ -45,6 +53,14 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
   if (rawScript) {
     await writeFile(rawStepsFile(id), rawScript, "utf8");
   }
+  return audit;
+}
+
+export async function createDraft(input: CreateAuditInput): Promise<Audit> {
+  const audit = await createAudit(input);
+  audit.status = "draft";
+  audit.progress = "Not run";
+  await saveAudit(audit);
   return audit;
 }
 
@@ -138,6 +154,24 @@ function stopFile(id: string) {
   return path.join(auditDir(id), "stop");
 }
 
+export async function deleteAudit(id: string): Promise<void> {
+  if (!isSafeId(id)) throw new Error("Inspection not found");
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Inspection not found");
+  if (
+    audit.status === "queued" ||
+    audit.status === "running" ||
+    audit.status === "waiting"
+  ) {
+    throw new Error("Stop the inspection before deleting it.");
+  }
+  await rm(auditDir(id), { recursive: true, force: true });
+}
+
+function isSafeId(id: string) {
+  return /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
 export async function renameAudit(id: string, label: string): Promise<Audit> {
   const audit = await getAudit(id);
   if (!audit) throw new Error("Inspection not found");
@@ -148,20 +182,79 @@ export async function renameAudit(id: string, label: string): Promise<Audit> {
   return audit;
 }
 
+export async function updateAudit(
+  id: string,
+  input: UpdateAuditInput,
+): Promise<Audit> {
+  if (!isSafeId(id)) throw new Error("Inspection not found");
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Inspection not found");
+  if (
+    audit.status === "queued" ||
+    audit.status === "running" ||
+    audit.status === "waiting"
+  ) {
+    throw new Error("Stop the inspection before editing it.");
+  }
+  const label = input.label.trim();
+  if (!label) throw new Error("Name the inspection.");
+  const targetUrl = input.targetUrl.trim();
+  if (!targetUrl) throw new Error("Enter a URL.");
+  const raw = input.script;
+  audit.label = label;
+  audit.targetUrl = targetUrl;
+  audit.headed = input.headed;
+  audit.script = raw.trim() ? redactScript(raw) : undefined;
+  await saveAudit(audit);
+  if (raw.trim()) {
+    await writeFile(rawStepsFile(id), raw, "utf8");
+  } else {
+    await clearRawSteps(id);
+  }
+  return audit;
+}
+
+export async function auditScript(id: string): Promise<string> {
+  const raw = await readRawSteps(id);
+  if (raw?.trim()) return raw;
+  const audit = await getAudit(id);
+  return audit?.script ?? "";
+}
+
 export async function saveAudit(audit: Audit): Promise<void> {
   audit.updatedAt = new Date().toISOString();
   const dir = auditDir(audit.id);
   await mkdir(dir, { recursive: true });
-  await writeFile(auditFile(audit.id), JSON.stringify(audit, null, 2), "utf8");
+  const dest = auditFile(audit.id);
+  const body = JSON.stringify(audit, null, 2);
+  const tmp = `${dest}.${process.pid}.tmp`;
+  await writeFile(tmp, body, "utf8");
+  try {
+    await rename(tmp, dest);
+  } catch {
+    await writeFile(dest, body, "utf8");
+    await unlink(tmp).catch(() => undefined);
+  }
 }
 
 export async function getAudit(id: string): Promise<Audit | null> {
-  try {
-    const raw = await readFile(auditFile(id), "utf8");
-    return JSON.parse(raw) as Audit;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const raw = await readFile(auditFile(id), "utf8");
+      if (!raw.trim()) {
+        await wait(40);
+        continue;
+      }
+      return JSON.parse(raw) as Audit;
+    } catch {
+      await wait(40);
+    }
   }
+  return null;
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function listAudits(): Promise<Audit[]> {
@@ -178,6 +271,38 @@ export async function listAudits(): Promise<Audit[]> {
 
 export function isSafeScreenshotName(filename: string) {
   return /^[a-z0-9._-]+\.png$/i.test(filename);
+}
+
+export async function readScreenshotDataUri(
+  id: string,
+  filename: string,
+): Promise<string | null> {
+  if (!isSafeScreenshotName(filename)) return null;
+  try {
+    const bytes = await readFile(screenshotPath(id, filename));
+    return `data:image/png;base64,${bytes.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadAuditImageUris(audit: Audit) {
+  const images: Record<string, string> = {};
+  const names = new Set<string>();
+  for (const page of audit.pages) {
+    if (page.screenshotDesktop) names.add(page.screenshotDesktop);
+    if (page.screenshotMobile) names.add(page.screenshotMobile);
+  }
+  for (const item of audit.criteria ?? []) {
+    if (item.screenshot) names.add(item.screenshot);
+  }
+  await Promise.all(
+    [...names].map(async (name) => {
+      const uri = await readScreenshotDataUri(audit.id, name);
+      if (uri) images[name] = uri;
+    }),
+  );
+  return images;
 }
 
 function hostnameOf(url: string) {

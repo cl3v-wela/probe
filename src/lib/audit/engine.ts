@@ -8,6 +8,7 @@ import {
   parseScript,
   runScript,
   scriptNeedsPause,
+  settleScriptView,
 } from "./script";
 import type { StepOutcome } from "./script";
 import {
@@ -92,20 +93,38 @@ export async function runAudit(id: string): Promise<Audit> {
           await saveAudit(existing);
         },
         () => waitForContinue(existing, page),
+        async (index, shotPage) => {
+          const name = `step-${index}.png`;
+          try {
+            await shotPage.screenshot({
+              path: screenshotPath(id, name),
+              fullPage: false,
+            });
+            return name;
+          } catch {
+            return undefined;
+          }
+        },
       );
       existing.criteria = criteriaFrom(outcomes);
     }
 
     const scripted = steps.length > 0;
-    const queue = [page.url() || startUrl.href];
-    if (!scripted && !queue.includes(startUrl.href)) queue.push(startUrl.href);
+    if (scripted) {
+      await settleScriptView(page, steps);
+    }
+    const here = page.url() || startUrl.href;
+    const queue = [here];
+    if (!scripted && !queue.some((item) => sameHref(item, startUrl.href))) {
+      queue.push(startUrl.href);
+    }
     const visited = new Set<string>();
     const pageBudget = scripted ? 1 : existing.maxPages;
 
     while (queue.length > 0 && existing.pages.length < pageBudget) {
       await throwIfStopped(id);
       const href = queue.shift();
-      if (!href || visited.has(href)) continue;
+      if (!href || [...visited].some((item) => sameHref(item, href))) continue;
       visited.add(href);
 
       existing.status = "running";
@@ -120,13 +139,17 @@ export async function runAudit(id: string): Promise<Audit> {
         startUrl,
         runtime,
         !scripted && existing.interact,
+        {
+          stay: scripted,
+          beforeShot: scripted ? () => settleScriptView(page, steps) : undefined,
+        },
       );
       existing.pages.push(pageResult);
 
       if (pageResult.status && pageResult.status >= 400) {
         existing.findings.push(
           networkFinding({
-            pageUrl: href,
+            pageUrl: pageResult.url,
             title: `Page returned HTTP ${pageResult.status}`,
             description: `${href} responded with ${pageResult.status}. Users who follow this route hit an error, not a product.`,
             severity: pageResult.status >= 500 ? "critical" : "high",
@@ -214,6 +237,8 @@ function criteriaFrom(outcomes: StepOutcome[]): AcceptanceCriterion[] {
     result: outcome.result,
     detail: outcome.detail,
     pageUrl: outcome.pageUrl,
+    screenshot: outcome.screenshot,
+    screenshotAt: outcome.screenshotAt,
   }));
 }
 
@@ -295,23 +320,26 @@ async function inspectPage(
   origin: URL,
   runtime: Runtime,
   interact: boolean,
+  options: { stay?: boolean; beforeShot?: () => Promise<void> } = {},
 ): Promise<{ result: PageResult; links: string[] }> {
   const loadStarted = Date.now();
   let status: number | null = null;
   try {
-    if (page.url() !== href) {
+    if (!options.stay && !sameHref(page.url(), href)) {
       const response = await page.goto(href, {
         waitUntil: "domcontentloaded",
         timeout: PAGE_TIMEOUT_MS,
       });
       status = response?.status() ?? null;
     }
-    await delay(900);
+    await delay(options.stay ? 300 : 900);
+    await options.beforeShot?.();
   } catch (error) {
     runtime.pageErrors.push(error instanceof Error ? error.message : String(error));
   }
 
   const loadMs = Date.now() - loadStarted;
+  const recordedUrl = page.url() || href;
   const title = await page.title().catch(() => "");
   const recordedPageErrors = new Set<string>();
   const recordedConsole = new Set<string>();
@@ -327,11 +355,11 @@ async function inspectPage(
         category: "crash",
         title: "Uncaught exception on the page",
         description: `The page threw: ${message}`,
-        pageUrl: href,
+        pageUrl: recordedUrl,
         evidence: message,
         reproduction: idle
-          ? [`Open ${href}`, "Wait for scripts to run", "Watch for a runtime exception"]
-          : [`Open ${href}`, "Activate the control Probe was exercising"],
+          ? [`Open ${recordedUrl}`, "Wait for scripts to run", "Watch for a runtime exception"]
+          : [`Open ${recordedUrl}`, "Activate the control Probe was exercising"],
         suggestedFix:
           "Guard the failing path, show a recoverable error state, and add a test that hits this route.",
         testCase: "This URL and action do not produce a pageerror.",
@@ -349,10 +377,10 @@ async function inspectPage(
           ? "Console error while the page is idle"
           : "Console error after an action",
         description: entry.text,
-        pageUrl: href,
+        pageUrl: recordedUrl,
         evidence: entry.text,
         reproduction: [
-          `Open ${href}`,
+          `Open ${recordedUrl}`,
           "Open the developer console",
           idle
             ? "Confirm the error is present without any click"
@@ -369,11 +397,11 @@ async function inspectPage(
       (item) => `${item.status}:${item.url}`,
     )) {
       const key = `${itemKey(failure)}`;
-      if (failure.url === href || recordedNetwork.has(key)) continue;
+      if (failure.url === recordedUrl || recordedNetwork.has(key)) continue;
       recordedNetwork.add(key);
       audit.findings.push(
         networkFinding({
-          pageUrl: href,
+          pageUrl: recordedUrl,
           title: `Request failed with HTTP ${failure.status}`,
           description: `${failure.method} ${failure.url} returned ${failure.status}.`,
           severity: failure.status >= 500 ? "high" : "medium",
@@ -390,7 +418,7 @@ async function inspectPage(
     for (const issue of domIssues) {
       audit.findings.push(
         findingFromDom({
-          pageUrl: href,
+          pageUrl: recordedUrl,
           rule: issue.rule,
           severity: issue.severity,
           category: issue.category,
@@ -405,8 +433,8 @@ async function inspectPage(
   }
 
   if (interact) {
-    await probeForms(page, audit, href);
-    await probeSave(page, audit, href);
+    await probeForms(page, audit, recordedUrl);
+    await probeSave(page, audit, recordedUrl);
     flushRuntime(false);
   }
 
@@ -421,6 +449,7 @@ async function inspectPage(
   let screenshotMobile: string | null = null;
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
+    await options.beforeShot?.();
     await page.screenshot({
       path: screenshotPath(audit.id, desktopName),
       fullPage: false,
@@ -428,6 +457,7 @@ async function inspectPage(
     screenshotDesktop = desktopName;
     await page.setViewportSize({ width: 390, height: 844 });
     await delay(200);
+    await options.beforeShot?.();
     await page.screenshot({
       path: screenshotPath(audit.id, mobileName),
       fullPage: false,
@@ -438,11 +468,13 @@ async function inspectPage(
     // Screenshots are evidence, not a reason to fail the audit.
   }
 
+  const tab = await activeFormTab(page);
+  const pageTitle = [title, tab].filter(Boolean).join(" · ");
   const links = await collectLinks(page, origin).catch(() => [] as string[]);
   return {
     result: {
-      url: href,
-      title,
+      url: page.url() || recordedUrl,
+      title: pageTitle,
       status,
       loadMs,
       screenshotDesktop,
@@ -549,6 +581,31 @@ function canonicalPage(href: string) {
   } catch {
     return href;
   }
+}
+
+function sameHref(left: string, right: string) {
+  try {
+    const a = new URL(left);
+    const b = new URL(right);
+    return (
+      a.origin === b.origin &&
+      decodeURIComponent(a.pathname) === decodeURIComponent(b.pathname) &&
+      a.search === b.search
+    );
+  } catch {
+    return left === right;
+  }
+}
+
+async function activeFormTab(page: Page) {
+  return page
+    .evaluate(() => {
+      const tab = document.querySelector(
+        ".form-tabs .nav-link.active, .form-tabs-list .nav-link.active, .form-tabs .nav-link[aria-selected='true']",
+      );
+      return (tab?.textContent || "").replace(/\s+/g, " ").trim();
+    })
+    .catch(() => "");
 }
 
 function isNoise(text: string) {

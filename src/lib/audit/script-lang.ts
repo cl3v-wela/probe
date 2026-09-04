@@ -3,9 +3,11 @@ export type ScriptStep =
   | { kind: "click"; target: string }
   | { kind: "fill"; target: string; value: string }
   | { kind: "wait"; ms?: number; text?: string }
+  | { kind: "see"; target: string; value?: string }
   | { kind: "pause" };
 
-export const SECRET_FIELD = /password|passwd|secret|otp|token|pin|passcode/i;
+export const SECRET_FIELD =
+  /password|passwd|secret|otp|token|pin|passcode|api\s*key|apikey/i;
 
 export function parseScript(source: string): ScriptStep[] {
   const steps: ScriptStep[] = [];
@@ -33,9 +35,9 @@ export function parseScript(source: string): ScriptStep[] {
       steps.push({ kind: "pause" });
       continue;
     }
-    if (verb !== "click" && verb !== "fill" && verb !== "wait") {
+    if (verb !== "click" && verb !== "fill" && verb !== "wait" && verb !== "see") {
       throw new Error(
-        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, wait, or pause.`,
+        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, wait, or pause.`,
       );
     }
     if (!rest) {
@@ -43,6 +45,10 @@ export function parseScript(source: string): ScriptStep[] {
     }
     if (verb === "click") {
       steps.push({ kind: "click", target: takeLabel(rest) });
+      continue;
+    }
+    if (verb === "see") {
+      steps.push(parseSee(rest, where));
       continue;
     }
     if (verb === "wait") {
@@ -68,12 +74,18 @@ export function redactScript(source: string): string {
     .split(/\r?\n/)
     .map((line) => {
       const trimmed = line.trim();
-      const match = trimmed.match(/^fill\s+([\s\S]+)$/i);
-      if (!match) return line;
-      const field = takeFieldAndValue(match[1]);
-      if (!field || !SECRET_FIELD.test(field.target)) return line;
       const indent = line.match(/^\s*/)?.[0] ?? "";
-      return `${indent}fill ${quoteIfNeeded(field.target)} [redacted]`;
+      const fill = trimmed.match(/^fill\s+([\s\S]+)$/i);
+      if (fill) {
+        const field = takeFieldAndValue(fill[1]);
+        if (!field || !SECRET_FIELD.test(field.target)) return line;
+        return `${indent}fill ${quoteIfNeeded(field.target)} [redacted]`;
+      }
+      const see = trimmed.match(/^see\s+([\s\S]+)$/i);
+      if (!see) return line;
+      const step = parseSee(see[1], "redact");
+      if (step.value === undefined || !SECRET_FIELD.test(step.target)) return line;
+      return `${indent}see ${quoteIfNeeded(step.target)} is [redacted]`;
     })
     .join("\n");
 }
@@ -90,6 +102,12 @@ export function describeStep(step: ScriptStep) {
     return SECRET_FIELD.test(step.target)
       ? `fill ${step.target} [redacted]`
       : `fill ${step.target}`;
+  }
+  if (step.kind === "see") {
+    if (step.value === undefined) return `see ${step.target}`;
+    return SECRET_FIELD.test(step.target)
+      ? `see ${step.target} is [redacted]`
+      : `see ${step.target} is ${step.value}`;
   }
   if (step.ms !== undefined) return `wait ${step.ms}ms`;
   return `wait “${step.text}”`;
@@ -108,10 +126,39 @@ export function expectedFor(step: ScriptStep) {
   if (step.kind === "fill") {
     return `“${step.target}” accepts the value.`;
   }
+  if (step.kind === "see") {
+    if (step.value === undefined) {
+      return `The form shows “${step.target}” as a field or a value.`;
+    }
+    return SECRET_FIELD.test(step.target)
+      ? `“${step.target}” holds the expected value.`
+      : `“${step.target}” is “${step.value}”.`;
+  }
   if (step.ms !== undefined) {
     return `The page waits ${step.ms}ms without an error.`;
   }
   return `“${step.text}” is visible.`;
+}
+
+/** `see AI Model is deepseek-chat` or `see "AI Model" deepseek-chat`. */
+function parseSee(rest: string, where: string): Extract<ScriptStep, { kind: "see" }> {
+  const compared = rest.match(/^([\s\S]+?)\s+(?:=|is)\s+([\s\S]+)$/i);
+  if (compared) {
+    const target = takeLabel(compared[1]);
+    const value = unquote(compared[2]);
+    if (!target || !value) {
+      throw new Error(`${where}: see needs a field, or a field and a value.`);
+    }
+    return { kind: "see", target, value };
+  }
+  if (rest.startsWith('"')) {
+    const { token, rest: after } = takeToken(rest);
+    if (!token) throw new Error(`${where}: see needs a field.`);
+    return after
+      ? { kind: "see", target: token, value: unquote(after) }
+      : { kind: "see", target: token };
+  }
+  return { kind: "see", target: takeLabel(rest) };
 }
 
 /** `fill Churn Status healthy` → field “Churn Status”, value “healthy”. */

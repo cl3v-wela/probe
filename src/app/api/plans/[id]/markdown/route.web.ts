@@ -14,10 +14,11 @@ export async function GET(
   if (!plan) {
     return new Response("Not found", { status: 404 });
   }
-  const formatParam = new URL(req.url).searchParams.get("format");
+  const search = new URL(req.url).searchParams;
+  const formatParam = search.get("format");
   const format = isExportFormat(formatParam) ? formatParam : "markdown";
   const meta = EXPORT_META[format];
-  return new Response(renderPlanExport(plan, format), {
+  return new Response(renderPlanExport(plan, format, search.get("by")), {
     headers: {
       "Content-Type": meta.mime,
       "Content-Disposition": `attachment; filename="${planFileName(plan, format)}"`,

@@ -5,6 +5,8 @@
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 pub fn audits_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("audits")
@@ -19,6 +21,48 @@ fn is_safe_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn is_safe_filename(name: &str) -> bool {
+    name.len() > 4
+        && name.to_ascii_lowercase().ends_with(".png")
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0] as u32;
+        let b = chunk.get(1).copied().unwrap_or(0) as u32;
+        let c = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (a << 16) | (b << 8) | c;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+pub fn read_audit_file(data_dir: &Path, id: &str, filename: &str) -> Result<String, String> {
+    if !is_safe_id(id) || !is_safe_filename(filename) {
+        return Err("File not found".into());
+    }
+    let path = audits_dir(data_dir).join(id).join(filename);
+    let bytes = fs::read(path).map_err(|_| "File not found".to_string())?;
+    Ok(encode_base64(&bytes))
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -41,7 +85,16 @@ pub fn get_audit(data_dir: &Path, id: &str) -> Option<Value> {
     if !is_safe_id(id) {
         return None;
     }
-    read_json(&audits_dir(data_dir).join(id).join("audit.json"))
+    let path = audits_dir(data_dir).join(id).join("audit.json");
+    for attempt in 0..4 {
+        if let Some(value) = read_json(&path) {
+            return Some(value);
+        }
+        if attempt < 3 {
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+    None
 }
 
 pub fn list_audits(data_dir: &Path) -> Vec<Value> {
@@ -114,6 +167,90 @@ pub fn request_stop(data_dir: &Path, id: &str) -> Result<(), String> {
     }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("stop"), "1").map_err(|e| e.to_string())
+}
+
+pub fn delete_audit(data_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_safe_id(id) {
+        return Err("Inspection not found".into());
+    }
+    let audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    let status = audit.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "queued" || status == "running" || status == "waiting" {
+        return Err("Stop the inspection before deleting it.".into());
+    }
+    fs::remove_dir_all(audits_dir(data_dir).join(id)).map_err(|e| e.to_string())
+}
+
+pub fn delete_plan(data_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_safe_id(id) {
+        return Err("Playbook not found".into());
+    }
+    let path = plans_dir(data_dir).join(format!("{id}.json"));
+    if !path.is_file() {
+        return Err("Playbook not found".into());
+    }
+    fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+pub fn audit_script(data_dir: &Path, id: &str) -> Result<String, String> {
+    if !is_safe_id(id) {
+        return Err("Inspection not found".into());
+    }
+    if let Some(raw) = raw_steps(data_dir, id) {
+        return Ok(raw);
+    }
+    let audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    Ok(audit
+        .get("script")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string())
+}
+
+pub fn update_audit(
+    data_dir: &Path,
+    id: &str,
+    label: &str,
+    target_url: &str,
+    script: &str,
+    raw: &str,
+    headed: bool,
+) -> Result<Value, String> {
+    if !is_safe_id(id) {
+        return Err("Inspection not found".into());
+    }
+    let mut audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    let status = audit.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "queued" || status == "running" || status == "waiting" {
+        return Err("Stop the inspection before editing it.".into());
+    }
+    let label = label.trim();
+    if label.is_empty() {
+        return Err("Name the inspection.".into());
+    }
+    let target_url = target_url.trim();
+    if target_url.is_empty() {
+        return Err("Enter a URL.".into());
+    }
+    audit["label"] = Value::String(label.to_string());
+    audit["targetUrl"] = Value::String(target_url.to_string());
+    audit["headed"] = Value::Bool(headed);
+    if script.trim().is_empty() {
+        audit.as_object_mut().map(|obj| obj.remove("script"));
+    } else {
+        audit["script"] = Value::String(script.to_string());
+    }
+    let dir = audits_dir(data_dir).join(id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(&audit).map_err(|e| e.to_string())?;
+    fs::write(dir.join("audit.json"), body).map_err(|e| e.to_string())?;
+    let raw_path = dir.join("steps.raw.txt");
+    if raw.trim().is_empty() {
+        let _ = fs::remove_file(raw_path);
+    } else {
+        fs::write(raw_path, raw).map_err(|e| e.to_string())?;
+    }
+    Ok(audit)
 }
 
 pub fn rename_audit(data_dir: &Path, id: &str, label: &str) -> Result<Value, String> {

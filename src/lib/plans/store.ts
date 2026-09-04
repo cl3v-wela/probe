@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DesktopPlan } from "./types";
 import { dataRoot } from "../data-dir";
@@ -7,6 +7,13 @@ const ROOT = path.join(dataRoot(), "plans");
 
 function planFile(id: string) {
   return path.join(ROOT, `${id}.json`);
+}
+
+export async function deletePlan(id: string): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Playbook not found");
+  const plan = await getPlan(id);
+  if (!plan) throw new Error("Playbook not found");
+  await unlink(planFile(id));
 }
 
 export async function renamePlan(id: string, appName: string): Promise<DesktopPlan> {

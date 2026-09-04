@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { backend } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import type { DesktopPlan, PlanCase } from "@/lib/plans/types";
-import { ExportMarkdownButton } from "./export-markdown-button";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
+import { DeleteDialog } from "./confirm-delete";
+import { ExportMenuItems, useExportReport } from "./export-actions";
 import { RenameTitle } from "./rename-title";
 import { EmptyPane, Screen } from "./shell/screen";
+import { useToast } from "./shell/toast";
 
 type State =
   | { phase: "loading" }
@@ -90,11 +93,7 @@ function PlanLoader({ id }: { id: string }) {
           />
         }
       description={`${plan.platform} · ${plan.kind} · ${plan.cases.length} cases · ${formatDate(plan.createdAt)}`}
-      actions={
-        <ExportMarkdownButton kind="plan" id={plan.id}>
-          Export
-        </ExportMarkdownButton>
-      }
+      actions={<PlanActions plan={plan} />}
     >
       {plan.summary ? (
         <p className="border-b border-[var(--rule)] px-3 py-2 text-[13px] leading-5">
@@ -103,6 +102,57 @@ function PlanLoader({ id }: { id: string }) {
       ) : null}
       <CasesTable cases={plan.cases} />
     </Screen>
+  );
+}
+
+function PlanActions({ plan }: { plan: DesktopPlan }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const exported = useExportReport("plan", plan.id);
+  const locked = busy || exported.busy;
+  const message = error ?? exported.error;
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await backend().deletePlan(plan.id);
+      window.dispatchEvent(new Event("probe-records"));
+      toast(`Deleted “${plan.appName}”.`);
+      router.push("/plans");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-1.5">
+      {message ? (
+        <span className="max-w-56 truncate text-[12px] text-destructive">{message}</span>
+      ) : null}
+      <ActionMenu disabled={locked}>
+        <ExportMenuItems
+          disabled={locked}
+          onExport={(format) => void exported.exportAs(format)}
+          onPdf={() => void exported.printPdf()}
+        />
+        <ActionMenuSeparator />
+        <ActionMenuItem disabled={locked} onSelect={() => setDeleteOpen(true)}>
+          Delete
+        </ActionMenuItem>
+      </ActionMenu>
+      <DeleteDialog
+        name={plan.appName}
+        open={deleteOpen}
+        busy={locked}
+        onOpenChange={setDeleteOpen}
+        onConfirm={remove}
+      />
+    </span>
   );
 }
 

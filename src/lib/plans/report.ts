@@ -1,17 +1,23 @@
-import { APP_BYLINE, APP_CREDIT, APP_NAME } from "../app";
+import { APP_CREDIT, APP_NAME } from "../app";
 import { fileSlug, formatReportDate } from "../format";
 import { EXPORT_META, type ExportFormat } from "../export/formats";
+import { preparedBy } from "../operator";
 import type { DesktopPlan } from "./types";
 
 export function planFileName(plan: DesktopPlan, format: ExportFormat) {
   return `QA-Test-Plan-${fileSlug(plan.appName)}.${EXPORT_META[format].extension}`;
 }
 
-export function renderPlanExport(plan: DesktopPlan, format: ExportFormat) {
-  return format === "html" ? planToHtml(plan) : planToMarkdown(plan);
+export function renderPlanExport(
+  plan: DesktopPlan,
+  format: ExportFormat,
+  by?: string,
+) {
+  return format === "html" ? planToHtml(plan, by) : planToMarkdown(plan, by);
 }
 
-export function planToMarkdown(plan: DesktopPlan) {
+export function planToMarkdown(plan: DesktopPlan, by?: string) {
+  const author = preparedBy(by);
   const lines = [
     "# Software Test Plan",
     "",
@@ -27,7 +33,7 @@ export function planToMarkdown(plan: DesktopPlan) {
     `| Product kind | ${plan.kind} |`,
     `| Date | ${formatReportDate(plan.createdAt)} |`,
     `| Cases | ${plan.cases.length} |`,
-    `| Prepared by | ${APP_BYLINE} |`,
+    `| Prepared by | ${author} |`,
     `| Tool | ${APP_NAME} ${APP_CREDIT} |`,
     "",
     "## 2. Scope",
@@ -57,14 +63,15 @@ export function planToMarkdown(plan: DesktopPlan) {
   lines.push("");
   lines.push("| Role | Name | Date | Signature |");
   lines.push("| --- | --- | --- | --- |");
-  lines.push(`| Prepared by | ${APP_BYLINE} | ${formatReportDate(plan.createdAt)} | Automated draft |`);
+  lines.push(`| Prepared by | ${author} | ${formatReportDate(plan.createdAt)} | Automated draft |`);
   lines.push("| Reviewed by |  |  |  |");
   lines.push("| Approved by |  |  |  |");
   lines.push("");
   return lines.join("\n");
 }
 
-export function planToHtml(plan: DesktopPlan) {
+export function planToHtml(plan: DesktopPlan, by?: string) {
+  const author = preparedBy(by);
   const cases = plan.cases
     .map(
       (item, index) => `<article class="case">
@@ -108,7 +115,7 @@ export function planToHtml(plan: DesktopPlan) {
     <tr><th>Product kind</th><td>${esc(plan.kind)}</td></tr>
     <tr><th>Date</th><td>${esc(formatReportDate(plan.createdAt))}</td></tr>
     <tr><th>Cases</th><td>${plan.cases.length}</td></tr>
-    <tr><th>Prepared by</th><td>${esc(APP_BYLINE)}</td></tr>
+    <tr><th>Prepared by</th><td>${esc(author)}</td></tr>
     <tr><th>Tool</th><td>${esc(`${APP_NAME} ${APP_CREDIT}`)}</td></tr>
   </table>
   <h2>2. Scope</h2>
@@ -121,7 +128,7 @@ export function planToHtml(plan: DesktopPlan) {
   <table class="signoff">
     <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
     <tbody>
-      <tr><td>Prepared by</td><td>${esc(APP_BYLINE)}</td><td>${esc(formatReportDate(plan.createdAt))}</td><td>Automated draft</td></tr>
+      <tr><td>Prepared by</td><td>${esc(author)}</td><td>${esc(formatReportDate(plan.createdAt))}</td><td>Automated draft</td></tr>
       <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
       <tr><td>Approved by</td><td></td><td></td><td></td></tr>
     </tbody>

@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright";
 import {
   describeStep,
   expectedFor,
+  quoteIfNeeded,
   SECRET_FIELD,
   type ScriptStep,
 } from "./script-lang";
@@ -15,12 +16,49 @@ export {
   scriptNeedsPause,
 } from "./script-lang";
 
+export async function settleScriptView(page: Page, steps: ScriptStep[]) {
+  const lastClick = [...steps]
+    .reverse()
+    .find((step): step is Extract<ScriptStep, { kind: "click" }> => step.kind === "click");
+  if (lastClick) {
+    const tab = formTabLocator(page).filter({
+      hasText: new RegExp(escapeRegExp(lastClick.target), "i"),
+    });
+    if (
+      (await tab.count().catch(() => 0)) > 0 &&
+      (await tab.first().isVisible().catch(() => false))
+    ) {
+      await tab.first().click({ timeout: 3000 }).catch(() => undefined);
+      await sleep(400);
+    }
+  }
+  const lastField = [...steps]
+    .reverse()
+    .find(
+      (step): step is Extract<ScriptStep, { kind: "see" | "fill" }> =>
+        step.kind === "see" || step.kind === "fill",
+    );
+  if (!lastField) return;
+  const names = fieldNames(lastField.target);
+  for (const locator of deskControlLocators(page, names)) {
+    if ((await locator.count().catch(() => 0)) === 0) continue;
+    await locator.first().scrollIntoViewIfNeeded().catch(() => undefined);
+    return;
+  }
+  if (lastField.kind === "see") {
+    const shown = await locateByShownValue(page, names);
+    await shown?.scrollIntoViewIfNeeded().catch(() => undefined);
+  }
+}
+
 export type StepOutcome = {
   step: string;
   expected: string;
   result: "pass" | "fail" | "skipped" | "pending" | "running";
   detail?: string;
   pageUrl?: string;
+  screenshot?: string;
+  screenshotAt?: string;
 };
 
 export async function runScript(
@@ -33,6 +71,7 @@ export async function runScript(
     outcomes: StepOutcome[],
   ) => Promise<void>,
   waitForContinue: () => Promise<void>,
+  onShot?: (index: number, page: Page) => Promise<string | undefined>,
 ): Promise<StepOutcome[]> {
   const outcomes: StepOutcome[] = steps.map((step) => ({
     step: describeStep(step),
@@ -55,18 +94,24 @@ export async function runScript(
     await onUpdate(label, page.url(), outcomes);
     try {
       await runStep(page, step, origin, waitForContinue);
+      const screenshot = await onShot?.(index, page);
       outcomes[index] = {
         ...outcomes[index],
         result: "pass",
         pageUrl: page.url(),
+        screenshot,
+        screenshotAt: screenshot ? new Date().toISOString() : undefined,
       };
     } catch (error) {
       blocked = true;
+      const screenshot = await onShot?.(index, page);
       outcomes[index] = {
         ...outcomes[index],
         result: "fail",
         detail: error instanceof Error ? error.message : String(error),
         pageUrl: page.url(),
+        screenshot,
+        screenshotAt: screenshot ? new Date().toISOString() : undefined,
       };
       for (let rest = index + 1; rest < steps.length; rest += 1) {
         outcomes[rest] = {
@@ -111,8 +156,12 @@ async function runStep(
   if (step.kind === "click") {
     await clickTarget(page, step.target);
     if (isSignInTarget(step.target)) {
-      await assertLeftLogin(page);
+      await finishSignIn(page);
     }
+    return;
+  }
+  if (step.kind === "see") {
+    await seeTarget(page, step.target, step.value);
     return;
   }
   await fillTarget(page, step.target, step.value);
@@ -134,22 +183,62 @@ function isSignInTarget(target: string) {
 
 function isLoginUrl(href: string) {
   try {
-    const url = new URL(href);
-    return /\/login\b/i.test(url.pathname) || /login/i.test(url.hash);
+    return /\/login\b/i.test(new URL(href).pathname);
   } catch {
     return /\/login\b/i.test(href);
   }
 }
 
-async function assertLeftLogin(page: Page) {
-  const started = Date.now();
-  while (Date.now() - started < 5000) {
-    if (!isLoginUrl(page.url())) return;
-    await sleep(200);
+async function finishSignIn(page: Page) {
+  if (await waitOffLogin(page, 1500)) return;
+  if (await hasOtpField(page)) {
+    throw new Error(
+      "Sign-in is waiting for OTP. Add a pause after Login and press Continue.",
+    );
+  }
+  await submitLoginForm(page);
+  if (await waitOffLogin(page, 4000)) return;
+  if (await hasOtpField(page)) {
+    throw new Error(
+      "Sign-in is waiting for OTP. Add a pause after Login and press Continue.",
+    );
   }
   throw new Error(
     "Sign-in did not leave the login page. If there is OTP, add a pause after Login and press Continue. Otherwise check the credentials.",
   );
+}
+
+async function waitOffLogin(page: Page, timeout: number) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (!isLoginUrl(page.url())) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function hasOtpField(page: Page) {
+  const otp = page.locator(
+    'input[autocomplete="one-time-code"], input[name="otp"], input[data-fieldname="otp"], input[id*="otp" i]',
+  );
+  return (await otp.filter({ visible: true }).count()) > 0;
+}
+
+async function submitLoginForm(page: Page) {
+  const password = page.locator('input[type="password"]').first();
+  if ((await password.count()) > 0) {
+    await password.press("Enter").catch(() => undefined);
+    if (await waitOffLogin(page, 800)) return;
+  }
+  await page
+    .locator("form.form-signin, form.form-login, form")
+    .first()
+    .evaluate((form) => {
+      const node = form as HTMLFormElement;
+      if (typeof node.requestSubmit === "function") node.requestSubmit();
+      else node.submit();
+    })
+    .catch(() => undefined);
 }
 
 function looksLikeSelector(target: string) {
@@ -161,8 +250,18 @@ async function clickTarget(page: Page, target: string) {
     await page.locator(target).first().click({ timeout: 8000 });
     return;
   }
+  if (isSignInTarget(target)) {
+    const submit = await firstVisible(loginSubmitLocators(page), 8000);
+    if (submit) {
+      await submit.click({ timeout: 8000 });
+      return;
+    }
+  }
   const desk = await isDeskPage(page);
-  const found = await firstVisible(clickLocators(page, clickNames(target), desk), 8000);
+  const found = await firstVisible(
+    clickLocators(page, clickNames(target), desk, isSignInTarget(target)),
+    8000,
+  );
   if (found) {
     await found.click({ timeout: 8000 });
     return;
@@ -170,19 +269,46 @@ async function clickTarget(page: Page, target: string) {
   throw new Error(await missingControl("click", target, page));
 }
 
-function clickLocators(page: Page, names: string[], desk: boolean) {
+function loginSubmitLocators(page: Page) {
+  return [
+    page.locator("button.btn-login"),
+    page.locator(
+      "form.form-signin button[type='submit'], form.form-login button[type='submit']",
+    ),
+    page.locator(
+      "form.form-signin input[type='submit'], form.form-login input[type='submit']",
+    ),
+    page.getByRole("button", { name: /^(sign in|log in|login|logon)$/i }),
+    page.locator("form button[type='submit']"),
+  ];
+}
+
+function clickLocators(
+  page: Page,
+  names: string[],
+  desk: boolean,
+  signIn: boolean,
+) {
   const exact = names.flatMap((name) => [
     page.getByRole("button", { name, exact: true }),
-    page.getByRole("link", { name, exact: true }),
-    page.getByRole("menuitem", { name, exact: true }),
-    page.getByLabel(name, { exact: true }),
+    ...(signIn
+      ? []
+      : [
+          page.getByRole("link", { name, exact: true }),
+          page.getByRole("menuitem", { name, exact: true }),
+          page.getByLabel(name, { exact: true }),
+        ]),
     page
-      .locator("button, a, [role='button']")
+      .locator("button, [role='button']")
       .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, "i") }),
   ]);
   const deskOnly = desk
     ? [
         ...names.flatMap((name) => [
+          page.getByRole("tab", { name, exact: true }),
+          formTabLocator(page).filter({
+            hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, "i"),
+          }),
           page.locator(
             `button[data-label="${cssEscape(name)}" i], a[data-label="${cssEscape(name)}" i]`,
           ),
@@ -198,11 +324,279 @@ function clickLocators(page: Page, names: string[], desk: boolean) {
     : [];
   const loose = names.flatMap((name) => [
     page.getByRole("button", { name, exact: false }),
-    page.getByRole("link", { name, exact: false }),
-    page.getByRole("menuitem", { name, exact: false }),
-    page.getByLabel(name, { exact: false }),
+    ...(signIn
+      ? []
+      : [
+          page.getByRole("tab", { name, exact: false }),
+          formTabLocator(page).filter({
+            hasText: new RegExp(escapeRegExp(name), "i"),
+          }),
+          page.getByRole("link", { name, exact: false }),
+          page.getByRole("menuitem", { name, exact: false }),
+          page.getByLabel(name, { exact: false }),
+        ]),
   ]);
   return [...exact, ...deskOnly, ...loose];
+}
+
+async function seeTarget(page: Page, target: string, value?: string) {
+  const desk = (await isDeskPage(page)) && !isLoginUrl(page.url());
+  const names = fieldNames(target);
+  const started = Date.now();
+  let found = false;
+  let lastActual = "";
+  let headingOnly = false;
+
+  const check = async () => {
+    const locator = await locateSee(page, names, desk, value !== undefined);
+    if (!locator) return "miss" as const;
+    found = true;
+    if (value === undefined) return "ok" as const;
+    if (await isSectionHead(locator)) {
+      headingOnly = true;
+      return "heading" as const;
+    }
+    lastActual = await readFieldValue(locator);
+    headingOnly = false;
+    return valuesMatch(lastActual, value) ? ("ok" as const) : ("wrong" as const);
+  };
+
+  while (Date.now() - started < 20_000) {
+    let result = await check();
+    if (result === "ok") return;
+    if ((result === "miss" || result === "heading") && desk) {
+      const tabs = formTabLocator(page);
+      const count = await tabs.count().catch(() => 0);
+      for (let index = 0; index < count; index += 1) {
+        const tab = tabs.nth(index);
+        if (!(await tab.isVisible().catch(() => false))) continue;
+        await tab.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(450);
+        result = await check();
+        if (result === "ok") return;
+      }
+    }
+    await sleep(250);
+  }
+  if (!found) {
+    throw new Error(await missingControl("see", target, page));
+  }
+  if (headingOnly) {
+    throw new Error(
+      `“${target}” is a heading, not a field. Use see ${quoteIfNeeded(target)} is <value> on the control name.`,
+    );
+  }
+  if (SECRET_FIELD.test(target)) {
+    throw new Error(`“${target}” does not match the expected value.`);
+  }
+  throw new Error(
+    `“${target}” is “${lastActual || "(empty)"}”, not “${value}”.`,
+  );
+}
+
+async function locateSee(
+  page: Page,
+  names: string[],
+  desk: boolean,
+  wantValue: boolean,
+) {
+  if (desk) {
+    const controls = deskControlLocators(page, names);
+    const visibleControl = await firstMatch(controls, true);
+    if (visibleControl && !(await isSectionHead(visibleControl))) {
+      return visibleControl;
+    }
+    const attachedControl = await firstMatch(controls, false);
+    if (attachedControl && !(await isSectionHead(attachedControl))) {
+      return attachedControl;
+    }
+  }
+  const purpose = fieldPurpose(names[0] ?? "");
+  const fields = fillLocators(page, names, desk, purpose);
+  const visible = await firstMatch(fields, true);
+  if (visible && !(await isSectionHead(visible))) return visible;
+  const attached = await firstMatch(fields, false);
+  if (attached && !(await isSectionHead(attached))) return attached;
+  if (wantValue) return null;
+  const landmark = await firstMatch(seeLandmarks(page, names), false);
+  if (landmark) return landmark;
+  return locateByShownValue(page, names);
+}
+
+function deskControlLocators(page: Page, names: string[]) {
+  return names.flatMap((name) => {
+    const host = `[data-fieldname="${cssEscape(toSnake(name))}"]`;
+    return [
+      page.locator(`${host} select`),
+      page.locator(
+        `${host} input:not([type="hidden"]), ${host} textarea`,
+      ),
+      page.locator(host),
+    ];
+  });
+}
+
+async function locateByShownValue(page: Page, names: string[]) {
+  const wanted = names
+    .map((name) => name.replace(/\s+/g, " ").trim().toLowerCase())
+    .filter((name) => name.length > 1);
+  if (wanted.length === 0) return null;
+  const fieldname = await page
+    .evaluate((needles) => {
+      const fold = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+      const matches = (actual: string) => {
+        const have = fold(actual);
+        if (!have) return false;
+        return needles.some(
+          (want) => have === want || have.includes(want) || want.includes(have),
+        );
+      };
+      const read = (el: Element) => {
+        const host =
+          ((el as HTMLElement).closest(
+            "[data-fieldname], .frappe-control",
+          ) as HTMLElement | null) ?? (el as HTMLElement);
+        const box = host.querySelector("select");
+        const input = host.querySelector(
+          "input:not([type='hidden']), textarea",
+        ) as HTMLInputElement | HTMLTextAreaElement | null;
+        let selectText = "";
+        if (box instanceof HTMLSelectElement) {
+          const opt = box.selectedOptions[0];
+          selectText = (opt?.text || box.value || "").replace(/\s+/g, " ").trim();
+          const style = getComputedStyle(box);
+          const hidden =
+            !box.offsetParent ||
+            style.display === "none" ||
+            style.visibility === "hidden";
+          if (selectText && !hidden) return selectText;
+        }
+        if (
+          input instanceof HTMLInputElement &&
+          (input.type === "checkbox" || input.type === "radio")
+        ) {
+          return input.checked ? "1" : "0";
+        }
+        const typed = (input?.value || "").replace(/\s+/g, " ").trim();
+        if (typed) return typed;
+        if (selectText) return selectText;
+        const data = host.getAttribute("data-value");
+        if (data) return data.replace(/\s+/g, " ").trim();
+        const shown = host.querySelector(
+          ".control-value, .like-disabled-input, .static-area",
+        );
+        if (shown) return (shown.textContent || "").replace(/\s+/g, " ").trim();
+        return "";
+      };
+      const hosts = document.querySelectorAll(
+        "[data-fieldname], .frappe-control, select",
+      );
+      for (const host of hosts) {
+        if (!matches(read(host))) continue;
+        const named =
+          (host as HTMLElement).getAttribute("data-fieldname") ||
+          (host.closest("[data-fieldname]") as HTMLElement | null)?.getAttribute(
+            "data-fieldname",
+          );
+        if (named) return named;
+      }
+      return "";
+    }, wanted)
+    .catch(() => "");
+  if (!fieldname) return null;
+  return page.locator(`[data-fieldname="${cssEscape(fieldname)}"]`).first();
+}
+
+function seeLandmarks(page: Page, names: string[]) {
+  return names.flatMap((name) => {
+    const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, "i");
+    const loose = new RegExp(escapeRegExp(name), "i");
+    return [
+      page.locator(".control-label, .label-area, label").filter({ hasText: exact }),
+      page.locator(".section-head").filter({ hasText: loose }),
+    ];
+  });
+}
+
+async function firstMatch(locators: Locator[], visibleOnly: boolean) {
+  for (const locator of locators) {
+    const match = visibleOnly ? locator.filter({ visible: true }) : locator;
+    if ((await match.count().catch(() => 0)) > 0) return match.first();
+  }
+  return null;
+}
+
+async function isSectionHead(locator: Locator) {
+  return locator
+    .evaluate((el) => {
+      const node = el as HTMLElement;
+      if (node.classList.contains("section-head")) return true;
+      return Boolean(
+        node.closest(".section-head") && !node.closest("[data-fieldname]"),
+      );
+    })
+    .catch(() => false);
+}
+
+async function readFieldValue(locator: Locator) {
+  return locator.evaluate((el) => {
+    const host =
+      ((el as HTMLElement).closest(
+        "[data-fieldname], .frappe-control",
+      ) as HTMLElement | null) ?? (el as HTMLElement);
+    const box = host.querySelector("select");
+    const input = host.querySelector(
+      "input:not([type='hidden']), textarea",
+    ) as HTMLInputElement | HTMLTextAreaElement | null;
+    let selectText = "";
+    if (box instanceof HTMLSelectElement) {
+      const opt = box.selectedOptions[0];
+      selectText = (opt?.text || box.value || "").replace(/\s+/g, " ").trim();
+      const style = getComputedStyle(box);
+      const hidden =
+        !box.offsetParent ||
+        style.display === "none" ||
+        style.visibility === "hidden";
+      if (selectText && !hidden) return selectText;
+    }
+    if (
+      input instanceof HTMLInputElement &&
+      (input.type === "checkbox" || input.type === "radio")
+    ) {
+      return input.checked ? "1" : "0";
+    }
+    const typed = (input?.value || "").replace(/\s+/g, " ").trim();
+    if (typed) return typed;
+    if (selectText) return selectText;
+    const data = host.getAttribute("data-value");
+    if (data) return data.replace(/\s+/g, " ").trim();
+    const shown = host.querySelector(
+      ".control-value, .like-disabled-input, .static-area",
+    );
+    if (shown) return (shown.textContent || "").replace(/\s+/g, " ").trim();
+    if (el instanceof HTMLSelectElement) {
+      return (el.selectedOptions[0]?.text || el.value || "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      return (el.value || "").replace(/\s+/g, " ").trim();
+    }
+    return "";
+  });
+}
+
+function valuesMatch(actual: string, expected: string) {
+  const have = actual.replace(/\s+/g, " ").trim().toLowerCase();
+  const want = expected.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!want) return !have;
+  if (have === want) return true;
+  if (have.includes(want) || want.includes(have)) return true;
+  const yes = ["1", "true", "yes", "on", "checked"];
+  const no = ["0", "false", "no", "off", "unchecked", ""];
+  if (yes.includes(want) && yes.includes(have)) return true;
+  if (no.includes(want) && no.includes(have)) return true;
+  return false;
 }
 
 async function fillTarget(page: Page, target: string, value: string) {
@@ -215,16 +609,22 @@ async function fillTarget(page: Page, target: string, value: string) {
     );
     return;
   }
-  const desk = await isDeskPage(page);
+  const desk = (await isDeskPage(page)) && !isLoginUrl(page.url());
   const names = fieldNames(target);
-  if (desk) await revealDeskTab(page, names);
-  const found = await firstVisible(
-    fillLocators(page, names, desk, fieldPurpose(target)),
-    8000,
-  );
+  const locators = fillLocators(page, names, desk, fieldPurpose(target));
+  const found = await firstVisible(locators, desk ? 2500 : 8000);
   if (found) {
     await setFieldValue(page, found, value, desk);
     return;
+  }
+  if (desk) {
+    const filled = await searchDeskTabs(page, true, async () => {
+      const next = await firstVisible(locators, 1200);
+      if (!next) return false;
+      await setFieldValue(page, next, value, true);
+      return true;
+    });
+    if (filled) return;
   }
   throw new Error(await missingControl("fill", target, page));
 }
@@ -467,6 +867,7 @@ async function pickDropdownOption(
 }
 
 async function isDeskPage(page: Page) {
+  if (isLoginUrl(page.url())) return false;
   return page
     .evaluate(() => {
       const frappe = (window as unknown as { frappe?: unknown }).frappe;
@@ -480,25 +881,35 @@ async function isDeskPage(page: Page) {
     .catch(() => false);
 }
 
-async function revealDeskTab(page: Page, names: string[]) {
-  const words = names
-    .flatMap((name) => name.split(/[\s_]+/))
-    .filter((word) => word.length > 3);
-  for (const word of [...new Set(words)]) {
-    const tabs = [
-      page.getByRole("tab", { name: new RegExp(word, "i") }),
-      page
-        .locator(".form-tabs .nav-link, .nav-tabs .nav-link")
-        .filter({ hasText: new RegExp(word, "i") }),
-    ];
-    for (const tab of tabs) {
-      if ((await visibleCount(tab)) > 0) {
-        await tab.first().click();
-        await sleep(400);
-        return;
-      }
-    }
+function formTabLocator(page: Page) {
+  return page.locator(
+    [
+      ".form-layout .form-tabs .nav-link",
+      ".form-tabs-list .nav-link",
+      ".form-tabs .nav-link",
+      ".form-tabs .form-tab",
+      ".form-page .nav-tabs .nav-link",
+    ].join(", "),
+  );
+}
+
+async function searchDeskTabs(
+  page: Page,
+  desk: boolean,
+  visit: () => Promise<boolean>,
+) {
+  if (await visit()) return true;
+  if (!desk) return false;
+  const tabs = formTabLocator(page);
+  const count = await tabs.count().catch(() => 0);
+  for (let index = 0; index < count; index += 1) {
+    const tab = tabs.nth(index);
+    if (!(await tab.isVisible().catch(() => false))) continue;
+    await tab.click({ timeout: 3000 }).catch(() => undefined);
+    await sleep(450);
+    if (await visit()) return true;
   }
+  return false;
 }
 
 async function firstVisible(locators: Locator[], timeout: number) {
@@ -582,7 +993,11 @@ async function visibleCount(locator: Locator) {
   return locator.filter({ visible: true }).count();
 }
 
-async function missingControl(action: "click" | "fill", target: string, page: Page) {
+async function missingControl(
+  action: "click" | "fill" | "see",
+  target: string,
+  page: Page,
+) {
   const url = page.url();
   const title = await page.title().catch(() => "");
   const visible = await page
@@ -615,8 +1030,10 @@ async function missingControl(action: "click" | "fill", target: string, page: Pa
     action === "click"
       ? `No control named “${target}” on this page. Use the exact label, or goto /${target.replace(/\s+/g, "-").toLowerCase()}.`
       : onLogin && !loginField
-        ? `Still on the login page. Finish sign-in (add pause if there is OTP), then goto the settings page before fill ${target}.`
-        : `No field named “${target}” on this page. Use the label, placeholder, or name.`;
+        ? `Still on the login page. Finish sign-in (add pause if there is OTP), then goto the settings page before ${action} ${target}.`
+        : action === "see"
+          ? `No field named “${target}”, and no control currently set to that value. If it is a dropdown choice, write see <field> is ${quoteIfNeeded(target)} (for example see Validation Mode is DeepSeek AI).`
+          : `No field named “${target}” on this page. Use the label, placeholder, or name. If it sits on another form tab, click that tab first (for example click Content Interceptor).`;
   return [`Could not ${action} “${target}”.`, `On: ${url}`, title ? `Title: ${title}` : "", seen, hint]
     .filter(Boolean)
     .join("\n");

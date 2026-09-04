@@ -1,4 +1,4 @@
-import { createAudit, listAudits } from "@/lib/audit/store";
+import { createAudit, createDraft, listAudits } from "@/lib/audit/store";
 import { runAudit } from "@/lib/audit/engine";
 import { isFormPost, redirectTo } from "@/lib/http";
 import { demoTargetFromRequest, parseHttpUrl } from "@/lib/urls";
@@ -14,6 +14,7 @@ type AuditBody = {
   label?: string;
   script?: string;
   headed?: boolean;
+  draft?: boolean;
 };
 
 async function readBody(req: Request): Promise<AuditBody> {
@@ -27,6 +28,7 @@ async function readBody(req: Request): Promise<AuditBody> {
       label: String(form.get("label") || "") || undefined,
       script: String(form.get("script") || "") || undefined,
       headed: form.get("headed") === "1" || form.get("headed") === "on",
+      draft: form.get("draft") === "1",
     };
   }
   return (await req.json()) as AuditBody;

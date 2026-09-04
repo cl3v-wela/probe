@@ -10,6 +10,7 @@ export type FindingCategory =
   | "security";
 
 export type AuditStatus =
+  | "draft"
   | "queued"
   | "running"
   | "waiting"
@@ -54,6 +55,8 @@ export type AcceptanceCriterion = {
   result: CriterionResult;
   detail?: string;
   pageUrl?: string;
+  screenshot?: string;
+  screenshotAt?: string;
 };
 
 export type GeneratedTest = {
@@ -97,4 +100,11 @@ export type CreateAuditInput = {
   interact?: boolean;
   script?: string;
   headed?: boolean;
+};
+
+export type UpdateAuditInput = {
+  label: string;
+  targetUrl: string;
+  script: string;
+  headed: boolean;
 };

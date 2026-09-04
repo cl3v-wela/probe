@@ -4,26 +4,74 @@ import type {
   CriterionResult,
   Finding,
 } from "./types";
-import { APP_BYLINE, APP_CREDIT, APP_NAME } from "../app";
+import { APP_CREDIT, APP_NAME } from "../app";
+import { preparedBy } from "../operator";
 import {
   fileSlug,
   formatDuration,
   formatReportDate,
+  formatShotTime,
   releaseCopy,
 } from "../format";
-import { EXPORT_META, type ExportFormat } from "../export/formats";
+import { EXPORT_META, type ExportFormat, type ExportScope } from "../export/formats";
 
-export function auditFileName(audit: Audit, format: ExportFormat) {
-  return `QA-Report-${fileSlug(audit.label)}.${EXPORT_META[format].extension}`;
+export function auditFileName(
+  audit: Audit,
+  format: ExportFormat,
+  scope: ExportScope = "full",
+) {
+  const prefix = scope === "acceptance" ? "QA-Acceptance" : "QA-Report";
+  return `${prefix}-${fileSlug(audit.label)}.${EXPORT_META[format].extension}`;
 }
 
-export function renderAuditExport(audit: Audit, format: ExportFormat) {
-  return format === "html" ? auditToHtml(audit) : auditToMarkdown(audit);
+export function screenshotFilenames(audit: Audit) {
+  const names = new Set<string>();
+  for (const page of audit.pages) {
+    if (page.screenshotDesktop) names.add(page.screenshotDesktop);
+    if (page.screenshotMobile) names.add(page.screenshotMobile);
+  }
+  for (const item of audit.criteria ?? []) {
+    if (item.screenshot) names.add(item.screenshot);
+  }
+  return [...names];
 }
 
-export function auditToMarkdown(audit: Audit) {
-  const report = buildReport(audit);
+export async function collectAuditImages(
+  audit: Audit,
+  read: (filename: string) => Promise<string | null>,
+) {
+  const images: Record<string, string> = {};
+  await Promise.all(
+    screenshotFilenames(audit).map(async (name) => {
+      const uri = await read(name);
+      if (uri) images[name] = uri;
+    }),
+  );
+  return images;
+}
+
+export function renderAuditExport(
+  audit: Audit,
+  format: ExportFormat,
+  images: Record<string, string> = {},
+  scope: ExportScope = "full",
+  by?: string,
+) {
+  return format === "html"
+    ? auditToHtml(audit, images, scope, by)
+    : auditToMarkdown(audit, scope, by);
+}
+
+export function auditToMarkdown(
+  audit: Audit,
+  scope: ExportScope = "full",
+  by?: string,
+) {
+  const report = buildReport(audit, by);
   const lines: string[] = [];
+  if (scope === "acceptance") {
+    return acceptanceMarkdown(report);
+  }
   lines.push(`# Software Test Report`);
   lines.push("");
   lines.push(`**${report.title}**`);
@@ -80,6 +128,8 @@ export function auditToMarkdown(audit: Audit) {
     lines.push(
       `**Totals:** ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped of ${report.criteria.length}.`,
     );
+    lines.push("");
+    lines.push("_Viewport shot for each step is in the HTML and PDF exports._");
   }
   lines.push("");
   lines.push("## 5. Defects");
@@ -141,15 +191,20 @@ export function auditToMarkdown(audit: Audit) {
   lines.push("");
   lines.push("| Role | Name | Date | Signature |");
   lines.push("| --- | --- | --- | --- |");
-  lines.push(`| Prepared by | ${APP_BYLINE} | ` + report.executed + " | Automated run |");
+  lines.push(`| Prepared by | ${report.author} | ` + report.executed + " | Automated run |");
   lines.push("| Reviewed by |  |  |  |");
   lines.push("| Approved by |  |  |  |");
   lines.push("");
   return lines.join("\n");
 }
 
-export function auditToHtml(audit: Audit) {
-  const report = buildReport(audit);
+export function auditToHtml(
+  audit: Audit,
+  images: Record<string, string> = {},
+  scope: ExportScope = "full",
+  by?: string,
+) {
+  const report = buildReport(audit, by);
   const control = report.control
     .map(
       (row) =>
@@ -179,7 +234,8 @@ export function auditToHtml(audit: Audit) {
               .join("")}
           </tbody>
         </table>
-        <p><strong>Totals:</strong> ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped of ${report.criteria.length}.</p>`;
+        <p><strong>Totals:</strong> ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped of ${report.criteria.length}.</p>
+        ${stepFigures(report.criteria, images)}`;
   const defectIndex =
     report.findings.length === 0
       ? "<p>No defects were recorded.</p>"
@@ -233,7 +289,8 @@ export function auditToHtml(audit: Audit) {
               )
               .join("")}
           </tbody>
-        </table>`;
+        </table>
+        ${pageFigures(report.pages, images)}`;
   const tests =
     report.tests.length === 0
       ? "<p>No follow-up tests were generated.</p>"
@@ -249,6 +306,10 @@ export function auditToHtml(audit: Audit) {
   const script = report.script
     ? `<h3>Script under test</h3><pre>${esc(report.script)}</pre>`
     : "";
+
+  if (scope === "acceptance") {
+    return acceptanceHtml(report, criteria, script, pages);
+  }
 
   return `<!doctype html>
 <html lang="en">
@@ -277,6 +338,24 @@ export function auditToHtml(audit: Audit) {
     .medium { color: #b54708; }
     .low, .info { color: #667085; }
     .defect { page-break-inside: avoid; margin-bottom: 14px; }
+    .timeline { list-style: none; margin: 12px 0 0; padding: 0; }
+    .tl-item { display: flex; gap: 10px; }
+    .tl-rail { display: flex; flex-direction: column; align-items: center; width: 12px; }
+    .tl-dot { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: #999; }
+    .tl-dot.pass { background: #0a7a32; }
+    .tl-dot.fail { background: #b42318; }
+    .tl-item:not(:last-child) .tl-rail::after { content: ""; flex: 1; width: 1px; background: #ccc; }
+    .tl-body { min-width: 0; flex: 1; margin-bottom: 14px; page-break-inside: avoid; }
+    .tl-body img { display: block; width: 100%; height: auto; margin-top: 6px; border: 1px solid #ccc; background: #f6f6f6; }
+    .muted { color: #667085; }
+    .page-shot { page-break-inside: avoid; margin: 16px 0 20px; }
+    .page-shot figcaption { margin-bottom: 8px; }
+    .shot-label { color: #555; font-size: 11px; margin: 0 0 4px; }
+    .shots { display: flex; gap: 10px; align-items: flex-start; }
+    .shots > div { min-width: 0; }
+    .shots .desktop { flex: 1 1 70%; }
+    .shots .mobile { flex: 0 0 26%; }
+    .shots img { display: block; width: 100%; height: auto; border: 1px solid #ccc; background: #f6f6f6; }
     .signoff td { height: 28px; }
     @media print { body { margin: 16px; } a { color: inherit; text-decoration: none; } }
   </style>
@@ -308,7 +387,7 @@ export function auditToHtml(audit: Audit) {
   <table class="signoff">
     <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
     <tbody>
-      <tr><td>Prepared by</td><td>${esc(APP_BYLINE)}</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
+      <tr><td>Prepared by</td><td>${esc(report.author)}</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
       <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
       <tr><td>Approved by</td><td></td><td></td><td></td></tr>
     </tbody>
@@ -317,7 +396,7 @@ export function auditToHtml(audit: Audit) {
 </html>`;
 }
 
-function buildReport(audit: Audit) {
+function buildReport(audit: Audit, by?: string) {
   const criteria = (audit.criteria ?? []).map((item, index) => ({
     index: index + 1,
     step: item.step,
@@ -325,6 +404,8 @@ function buildReport(audit: Audit) {
     result: resultLabel(item.result),
     remarks: remarksFor(item),
     page: item.pageUrl ?? "",
+    screenshot: item.screenshot ?? "",
+    at: item.screenshotAt ?? "",
   }));
   const passed = criteria.filter((item) => item.result === "PASS").length;
   const failed = criteria.filter((item) => item.result === "FAIL").length;
@@ -341,6 +422,7 @@ function buildReport(audit: Audit) {
   return {
     document: "Software Test Report",
     reportId: `QA-${audit.id.slice(0, 8).toUpperCase()}`,
+    author: preparedBy(by),
     title: audit.label,
     recommendation: releaseCopy(audit.releaseCall),
     status: statusLabel(audit.status),
@@ -357,7 +439,7 @@ function buildReport(audit: Audit) {
       { label: "Target URL", value: audit.targetUrl },
       { label: "Date of execution", value: formatReportDate(audit.createdAt) },
       { label: "Duration", value: formatDuration(audit.durationMs) },
-      { label: "Executed by", value: APP_BYLINE },
+      { label: "Executed by", value: preparedBy(by) },
       { label: "Tool", value: `${APP_NAME} ${APP_CREDIT}` },
       { label: "Run status", value: statusLabel(audit.status) },
       { label: "Recommendation", value: releaseCopy(audit.releaseCall) },
@@ -387,6 +469,8 @@ function buildReport(audit: Audit) {
       status: page.status == null ? "—" : String(page.status),
       load: `${page.loadMs}ms`,
       console: page.consoleErrors.length,
+      desktop: page.screenshotDesktop,
+      mobile: page.screenshotMobile,
     })),
     tests: audit.tests.map((test) => ({
       area: test.area,
@@ -395,6 +479,206 @@ function buildReport(audit: Audit) {
       expected: test.expected,
     })),
   };
+}
+
+function pageFigures(
+  pages: {
+    url: string;
+    title: string;
+    desktop: string | null;
+    mobile: string | null;
+  }[],
+  images: Record<string, string>,
+) {
+  return pages
+    .map((page) => {
+      const desktop = page.desktop ? images[page.desktop] : "";
+      const mobile = page.mobile ? images[page.mobile] : "";
+      if (!desktop && !mobile) return "";
+      return `<figure class="page-shot">
+        <figcaption><strong>${esc(page.title)}</strong><br /><span class="mono">${esc(page.url)}</span></figcaption>
+        <div class="shots">
+          ${desktop ? `<div class="desktop"><p class="shot-label">Desktop</p><img src="${desktop}" alt="" /></div>` : ""}
+          ${mobile ? `<div class="mobile"><p class="shot-label">Mobile</p><img src="${mobile}" alt="" /></div>` : ""}
+        </div>
+      </figure>`;
+    })
+    .join("");
+}
+
+function stepFigures(
+  criteria: {
+    index: number;
+    step: string;
+    result: string;
+    screenshot: string;
+    at: string;
+  }[],
+  images: Record<string, string>,
+) {
+  const items = criteria
+    .map((item) => {
+      const src = item.screenshot ? images[item.screenshot] : "";
+      const when = item.at ? esc(formatShotTime(item.at)) : "";
+      return `<li class="tl-item">
+        <div class="tl-rail"><span class="tl-dot ${item.result.toLowerCase()}"></span></div>
+        <div class="tl-body">
+          <p><strong>${item.index}. ${esc(item.step)}</strong> · <span class="${item.result.toLowerCase()}">${esc(item.result)}</span>${when ? ` · ${when}` : ""}</p>
+          ${src ? `<img src="${src}" alt="" />` : "<p class='muted'>No shot</p>"}
+        </div>
+      </li>`;
+    })
+    .join("");
+  return items ? `<ol class="timeline">${items}</ol>` : "";
+}
+
+function acceptanceMarkdown(report: ReturnType<typeof buildReport>) {
+  const lines: string[] = [];
+  const url = report.control.find((row) => row.label === "Target URL")?.value ?? "";
+  const duration = report.control.find((row) => row.label === "Duration")?.value ?? "";
+  lines.push(`# Acceptance`);
+  lines.push("");
+  lines.push(`**${report.title}**`);
+  lines.push("");
+  lines.push(
+    `${report.passed}/${report.criteria.length || "—"} steps passed · ${report.recommendation}`,
+  );
+  lines.push("");
+  lines.push(`- **URL:** ${url}`);
+  lines.push(`- **Run:** ${report.status}`);
+  lines.push(`- **Date:** ${report.executed}`);
+  if (duration) lines.push(`- **Duration:** ${duration}`);
+  lines.push(`- **Prepared by:** ${report.author}`);
+  if (report.script) {
+    lines.push("");
+    lines.push("## Script");
+    lines.push("");
+    lines.push("```");
+    lines.push(report.script);
+    lines.push("```");
+  }
+  lines.push("");
+  lines.push("## Acceptance");
+  lines.push("");
+  if (report.criteria.length === 0) {
+    lines.push(report.unscripted);
+  } else {
+    lines.push(`| # | Step | Expected | Result | Remarks | Page |`);
+    lines.push(`| --- | --- | --- | --- | --- | --- |`);
+    for (const item of report.criteria) {
+      lines.push(
+        `| ${item.index} | ${escapeTable(item.step)} | ${escapeTable(item.expected)} | ${item.result} | ${escapeTable(item.remarks || "—")} | ${escapeTable(item.page || "—")} |`,
+      );
+    }
+    lines.push("");
+    lines.push(
+      `**Totals:** ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped of ${report.criteria.length}.`,
+    );
+    lines.push("");
+    lines.push("_Viewport shot for each step is in the HTML and PDF exports._");
+  }
+  lines.push("");
+  lines.push("## Pages");
+  lines.push("");
+  if (report.pages.length === 0) {
+    lines.push("No pages were recorded.");
+  } else {
+    lines.push(`| Page | Title | HTTP | Load | Console errors |`);
+    lines.push(`| --- | --- | --- | --- | --- |`);
+    for (const page of report.pages) {
+      lines.push(
+        `| ${escapeTable(page.url)} | ${escapeTable(page.title)} | ${page.status} | ${page.load} | ${page.console} |`,
+      );
+    }
+    lines.push("");
+    lines.push("_Desktop and mobile shots are in the HTML and PDF exports._");
+  }
+  lines.push("");
+  lines.push("## Sign-off");
+  lines.push("");
+  lines.push("| Role | Name | Date | Signature |");
+  lines.push("| --- | --- | --- | --- |");
+  lines.push(`| Prepared by | ${report.author} | ${report.executed} | Automated run |`);
+  lines.push("| Reviewed by |  |  |  |");
+  lines.push("| Approved by |  |  |  |");
+  lines.push("");
+  return lines.join("\n");
+}
+
+function acceptanceHtml(
+  report: ReturnType<typeof buildReport>,
+  criteria: string,
+  script: string,
+  pages: string,
+) {
+  const url = report.control.find((row) => row.label === "Target URL")?.value ?? "";
+  const duration = report.control.find((row) => row.label === "Duration")?.value ?? "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Acceptance — ${esc(report.title)}</title>
+  <style>
+    :root { color-scheme: light; }
+    body { font: 12px/1.45 system-ui, sans-serif; color: #111; margin: 28px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 14px; margin: 22px 0 8px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+    h3 { font-size: 13px; margin: 16px 0 6px; }
+    p, li { font-size: 12px; }
+    table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; }
+    th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; vertical-align: top; }
+    th { background: #f3f3f3; font-weight: 600; }
+    .banner { color: #555; margin-bottom: 16px; }
+    .verdict { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
+    .mono, code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+    pre { background: #f6f6f6; padding: 8px; overflow: auto; }
+    .pass { color: #0a7a32; font-weight: 650; }
+    .fail { color: #b42318; font-weight: 650; }
+    .skipped, .pending, .running { color: #667085; }
+    .timeline { list-style: none; margin: 12px 0 0; padding: 0; }
+    .tl-item { display: flex; gap: 10px; }
+    .tl-rail { display: flex; flex-direction: column; align-items: center; width: 12px; }
+    .tl-dot { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: #999; }
+    .tl-dot.pass { background: #0a7a32; }
+    .tl-dot.fail { background: #b42318; }
+    .tl-item:not(:last-child) .tl-rail::after { content: ""; flex: 1; width: 1px; background: #ccc; }
+    .tl-body { min-width: 0; flex: 1; margin-bottom: 14px; page-break-inside: avoid; }
+    .tl-body img { display: block; width: 100%; height: auto; margin-top: 6px; border: 1px solid #ccc; background: #f6f6f6; }
+    .muted { color: #667085; }
+    .page-shot { page-break-inside: avoid; margin: 16px 0 20px; }
+    .page-shot figcaption { margin-bottom: 8px; }
+    .shot-label { color: #555; font-size: 11px; margin: 0 0 4px; }
+    .shots { display: flex; gap: 10px; align-items: flex-start; }
+    .shots > div { min-width: 0; }
+    .shots .desktop { flex: 1 1 70%; }
+    .shots .mobile { flex: 0 0 26%; }
+    .shots img { display: block; width: 100%; height: auto; border: 1px solid #ccc; background: #f6f6f6; }
+    .signoff td { height: 28px; }
+    @media print { body { margin: 16px; } a { color: inherit; text-decoration: none; } }
+  </style>
+</head>
+<body>
+  <p class="banner">ACCEPTANCE · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</p>
+  <h1>${esc(report.title)}</h1>
+  <p class="verdict">${report.criteria.length ? `${report.passed}/${report.criteria.length} steps passed · ${esc(report.recommendation)}` : esc(report.recommendation)}</p>
+  <p>${esc(report.executed)} · ${esc(report.status)}${duration ? ` · ${esc(duration)}` : ""} · ${esc(report.author)}</p>
+  <p class="mono">${esc(url)}</p>
+  ${script}
+  <h2>Acceptance</h2>
+  ${criteria}
+  <h2>Pages</h2>
+  ${pages}
+  <h2>Sign-off</h2>
+  <table class="signoff">
+    <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
+    <tbody>
+      <tr><td>Prepared by</td><td>${esc(report.author)}</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
+      <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
+      <tr><td>Approved by</td><td></td><td></td><td></td></tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
 }
 
 function serializeFinding(finding: Finding, index: number) {

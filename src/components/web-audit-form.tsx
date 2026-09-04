@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { readAiSettings } from "@/lib/ai/config";
-import { loadAuditForm, writeAuditForm } from "@/lib/audit-draft";
-import { useToast } from "@/components/shell/toast";
+import { clearAuditForm, loadAuditForm, writeAuditForm } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 
 const SCRIPT_HINT = `goto /login
@@ -32,65 +31,37 @@ function FormWithUrlError() {
 
 function Form({ initialError }: { initialError?: string }) {
   const router = useRouter();
-  const toast = useToast();
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState("");
   const [headed, setHeaded] = useState(true);
   const [error, setError] = useState<string | undefined>(initialError);
-  const [busy, setBusy] = useState<"url" | "demo" | "draft" | "save" | null>(null);
-  const [sourceId, setSourceId] = useState<string | undefined>();
-  const [baseline, setBaseline] = useState(() =>
-    formKey("", "", "", "", true),
-  );
+  const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const draft = loadAuditForm();
-    if (!draft) return;
-    const nextName = draft.name ?? "";
-    const nextGoal = draft.goal ?? "";
-    setUrl(draft.url);
-    setName(nextName);
-    setGoal(nextGoal);
-    setScript(draft.script);
-    setHeaded(draft.headed);
-    setSourceId(draft.id);
-    setBaseline(formKey(nextName, draft.url, nextGoal, draft.script, draft.headed));
+    if (draft) {
+      setUrl(draft.url);
+      setName(draft.name ?? "");
+      setGoal(draft.goal ?? "");
+      setScript(draft.script);
+      setHeaded(draft.headed);
+    }
+    setReady(true);
   }, []);
 
-  const dirty =
-    formKey(name, url, goal, script, headed) !== baseline;
-
-  function snapshot() {
-    return {
-      id: sourceId,
+  useEffect(() => {
+    if (!ready || busy === "url" || busy === "demo") return;
+    writeAuditForm({
       url,
       name: name.trim() || undefined,
       goal,
       script,
       headed,
-    };
-  }
-
-  async function save() {
-    setBusy("save");
-    setError(undefined);
-    try {
-      const draft = snapshot();
-      writeAuditForm(draft);
-      if (sourceId && draft.name) {
-        await backend().renameAudit(sourceId, draft.name);
-        window.dispatchEvent(new Event("probe-records"));
-      }
-      setBaseline(formKey(name, url, goal, script, headed));
-      toast(draft.name ? `Saved “${draft.name}”.` : "Saved.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-    } finally {
-      setBusy(null);
-    }
-  }
+    });
+  }, [ready, busy, name, url, goal, script, headed]);
 
   async function draft() {
     setBusy("draft");
@@ -127,6 +98,12 @@ function Form({ initialError }: { initialError?: string }) {
         script: source === "url" ? script : undefined,
         headed: source === "url" ? headed || Boolean(script.trim()) : false,
       });
+      clearAuditForm();
+      setName("");
+      setUrl("");
+      setGoal("");
+      setScript("");
+      setHeaded(true);
       router.push(`/audits?id=${audit.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -175,16 +152,6 @@ function Form({ initialError }: { initialError?: string }) {
           <button type="submit" className="probe-btn-primary" disabled={busy !== null}>
             {busy === "url" ? "Starting…" : "Inspect"}
           </button>
-          {dirty || busy === "save" ? (
-            <button
-              type="button"
-              className="probe-btn"
-              disabled={busy !== null}
-              onClick={() => void save()}
-            >
-              {busy === "save" ? "Saving…" : "Save"}
-            </button>
-          ) : null}
         </form>
         <form
           action="/api/audits"
@@ -241,7 +208,7 @@ function Form({ initialError }: { initialError?: string }) {
         </button>
       </div>
       <label htmlFor="audit-script" className="mt-1.5 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, wait, pause. Probe
+        Steps — one per line: goto, go to, click, fill, see, wait, pause. Probe
         inspects only the page you finish on.
       </label>
       <textarea
@@ -261,20 +228,4 @@ function Form({ initialError }: { initialError?: string }) {
       ) : null}
     </div>
   );
-}
-
-function formKey(
-  name: string,
-  url: string,
-  goal: string,
-  script: string,
-  headed: boolean,
-) {
-  return JSON.stringify({
-    name: name.trim(),
-    url,
-    goal,
-    script,
-    headed,
-  });
 }

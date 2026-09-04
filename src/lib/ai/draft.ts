@@ -15,6 +15,8 @@ goto <path-or-url>
 go to <link-or-button-name>
 click <label>
 fill <field> <value>
+see <field>
+see <field> is <value>
 wait <milliseconds-or-visible-text>
 pause
 
@@ -22,6 +24,8 @@ Rules:
 - One command per line.
 - If the task includes login, write fill username/email and fill password using the values the user gave. If they did not give a password, use a clear placeholder like YOUR_PASSWORD.
 - If they mention OTP, 2FA, or a code from a phone, add pause after the sign-in click so the user can type the code.
+- Use see to check a field exists or equals a value. Do not use wait for field labels.
+- wait is a delay in ms, or text that must be painted on screen.
 - Prefer real paths when obvious (/login, /app). Otherwise click the visible name (go to Enrollees).
 - Do not invent extra tours. Cover only what they asked.`;
 

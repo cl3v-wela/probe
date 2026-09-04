@@ -4,13 +4,15 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Audit } from "@/lib/audit/types";
-import { writeAuditDraft } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
+import { AuditEditForm } from "./audit-edit-form";
 import { AuditReport } from "./audit-report";
-import { RenameTitle } from "./rename-title";
-import { ExportMarkdownButton } from "./export-markdown-button";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
+import { DeleteDialog } from "./confirm-delete";
+import { ExportMenuItems, useExportReport } from "./export-actions";
 import { EmptyPane, Screen } from "./shell/screen";
+import { useToast } from "./shell/toast";
 
 const POLL_MS = 800;
 
@@ -21,7 +23,9 @@ type State =
   | { phase: "ready"; audit: Audit };
 
 export function AuditView() {
-  const id = useSearchParams().get("id");
+  const params = useSearchParams();
+  const id = params.get("id");
+  const editing = params.get("edit") === "1";
   if (!id) {
     return (
       <Screen title="Inspection">
@@ -32,31 +36,40 @@ export function AuditView() {
     );
   }
   // Keying on the id resets the loader when the URL changes.
-  return <AuditLoader key={id} id={id} />;
+  return <AuditLoader key={id} id={id} editing={editing} />;
 }
 
-function AuditLoader({ id }: { id: string }) {
+function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
+  const router = useRouter();
   const [state, setState] = useState<State>({ phase: "loading" });
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let misses = 0;
+    let last: Audit | null = null;
+
+    function isLive(status: Audit["status"]) {
+      return status === "queued" || status === "running" || status === "waiting";
+    }
 
     async function tick() {
       try {
         const audit = await backend().getAudit(id);
         if (cancelled) return;
         if (!audit) {
+          misses += 1;
+          if (last && (isLive(last.status) || misses < 8)) {
+            timer = setTimeout(tick, POLL_MS);
+            return;
+          }
           setState({ phase: "missing" });
           return;
         }
+        misses = 0;
+        last = audit;
         setState({ phase: "ready", audit });
-        // The crawler writes progress to disk; keep re-reading until it settles.
-        if (
-          audit.status === "queued" ||
-          audit.status === "running" ||
-          audit.status === "waiting"
-        ) {
+        if (isLive(audit.status)) {
           timer = setTimeout(tick, POLL_MS);
         }
       } catch (caught) {
@@ -101,21 +114,19 @@ function AuditLoader({ id }: { id: string }) {
 
     return (
       <Screen
-        title={
-          <RenameTitle
-            value={audit.label}
-            disabled={live}
-            onSave={async (label) => {
-              const next = await backend().renameAudit(audit.id, label);
-              setState({ phase: "ready", audit: next });
-              window.dispatchEvent(new Event("probe-records"));
-            }}
-          />
-        }
-        description={meta}
+        title={audit.label}
+        description={editing ? "Edit" : meta}
         actions={
           live ? (
             <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
+          ) : editing ? (
+            <button
+              type="button"
+              className="probe-btn"
+              onClick={() => router.push(`/audits?id=${audit.id}`)}
+            >
+              Cancel
+            </button>
           ) : audit.status === "completed" ||
             audit.status === "failed" ||
             audit.status === "stopped" ? (
@@ -123,7 +134,14 @@ function AuditLoader({ id }: { id: string }) {
           ) : null
         }
       >
-        <AuditReport audit={audit} />
+        {editing && !live ? (
+          <AuditEditForm
+            audit={audit}
+            onSaved={(next) => setState({ phase: "ready", audit: next })}
+          />
+        ) : (
+          <AuditReport audit={audit} />
+        )}
       </Screen>
     );
   }
@@ -142,18 +160,19 @@ function AuditLoader({ id }: { id: string }) {
 
 function AuditActions({ audit }: { audit: Audit }) {
   const router = useRouter();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const canExport =
+    audit.status === "completed" ||
+    (audit.status === "stopped" && audit.pages.length > 0);
+  const exported = useExportReport("audit", audit.id);
+  const locked = busy || exported.busy;
+  const message = error ?? exported.error;
 
   function edit() {
-    writeAuditDraft({
-      id: audit.id,
-      url: audit.targetUrl,
-      name: audit.label,
-      script: audit.script ?? "",
-      headed: Boolean(audit.headed),
-    });
-    router.push("/");
+    router.push(`/audits?id=${audit.id}&edit=1`);
   }
 
   async function runAgain() {
@@ -168,21 +187,53 @@ function AuditActions({ audit }: { audit: Audit }) {
     }
   }
 
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await backend().deleteAudit(audit.id);
+      window.dispatchEvent(new Event("probe-records"));
+      toast(`Deleted “${audit.label}”.`);
+      router.push("/");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
   return (
     <span className="flex items-center gap-1.5">
-      {error ? (
-        <span className="max-w-56 truncate text-[12px] text-destructive">{error}</span>
+      {message ? (
+        <span className="max-w-56 truncate text-[12px] text-destructive">{message}</span>
       ) : null}
-      {audit.status === "completed" ||
-      (audit.status === "stopped" && audit.pages.length > 0) ? (
-        <ExportMarkdownButton kind="audit" id={audit.id}>
-          Export
-        </ExportMarkdownButton>
-      ) : null}
-      <button type="button" className="probe-btn" onClick={edit}>
-        Edit
-      </button>
-      <button type="button" className="probe-btn-primary" disabled={busy} onClick={() => void runAgain()}>
+      <ActionMenu disabled={locked}>
+        <ActionMenuItem disabled={locked} onSelect={edit}>
+          Edit
+        </ActionMenuItem>
+        {canExport ? (
+          <>
+            <ActionMenuSeparator />
+            <ExportMenuItems
+              kind="audit"
+              disabled={locked}
+              onExport={(format, scope) => void exported.exportAs(format, scope)}
+              onPdf={(scope) => void exported.printPdf(scope)}
+            />
+          </>
+        ) : null}
+        <ActionMenuSeparator />
+        <ActionMenuItem disabled={locked} onSelect={() => setDeleteOpen(true)}>
+          Delete
+        </ActionMenuItem>
+      </ActionMenu>
+      <DeleteDialog
+        name={audit.label}
+        open={deleteOpen}
+        busy={locked}
+        onOpenChange={setDeleteOpen}
+        onConfirm={remove}
+      />
+      <button type="button" className="probe-btn-primary" disabled={locked} onClick={() => void runAgain()}>
         {busy ? "Starting…" : "Run again"}
       </button>
     </span>

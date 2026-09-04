@@ -10,8 +10,9 @@ import type {
   Severity,
 } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
-import { formatDate, releaseCopy } from "@/lib/format";
+import { formatDate, formatShotTime, releaseCopy } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 
 const SEVERITY_INK: Record<Severity, string> = {
   critical: "text-red-600",
@@ -39,9 +40,16 @@ const RESULT_INK: Record<CriterionResult, string> = {
 
 export function AuditReport({ audit }: { audit: Audit }) {
   const criteria = audit.criteria ?? [];
+  const showPages = !criteria.some((item) => item.screenshot);
   const [tab, setTab] = useState<Tab>(criteria.length ? "criteria" : "findings");
   const [severity, setSeverity] = useState<Severity | null>(null);
   const previousStatus = useRef(audit.status);
+
+  useEffect(() => {
+    if (!showPages && tab === "pages") {
+      setTab(criteria.length ? "criteria" : "findings");
+    }
+  }, [showPages, tab, criteria.length]);
 
   useEffect(() => {
     const wasLive =
@@ -152,7 +160,7 @@ export function AuditReport({ audit }: { audit: Audit }) {
             {releaseCopy(audit.releaseCall)}
           </span>
           <span className="min-w-0 truncate text-[12px] text-muted-foreground">
-            {audit.targetUrl}
+            {audit.pages[0]?.url || audit.currentUrl || audit.targetUrl}
           </span>
           <span className="text-[12px] text-muted-foreground">
             {audit.pages.length} pages · {Math.round((audit.durationMs ?? 0) / 1000)}s ·{" "}
@@ -220,16 +228,18 @@ export function AuditReport({ audit }: { audit: Audit }) {
             Findings ({visible.length}
             {severity ? `/${audit.findings.length}` : ""})
           </TabButton>
-          <TabButton current={tab} id="pages" onSelect={setTab}>
-            Pages ({audit.pages.length})
-          </TabButton>
+          {showPages ? (
+            <TabButton current={tab} id="pages" onSelect={setTab}>
+              Pages ({audit.pages.length})
+            </TabButton>
+          ) : null}
           <TabButton current={tab} id="tests" onSelect={setTab}>
             Tests ({audit.tests.length})
           </TabButton>
         </div>
       </div>
 
-      {tab === "criteria" ? <CriteriaTable criteria={criteria} /> : null}
+      {tab === "criteria" ? <CriteriaView audit={audit} /> : null}
       {tab === "findings" ? <FindingsTable findings={visible} /> : null}
       {tab === "pages" ? <PagesTable audit={audit} /> : null}
       {tab === "tests" ? <TestsTable tests={audit.tests} /> : null}
@@ -338,7 +348,7 @@ function stillOnLogin(url: string, current?: AcceptanceCriterion) {
   const step = current.step.toLowerCase();
   if (/^fill (email|password|username|user|id number)\b/.test(step)) return false;
   if (/^click (sign in|signin|log in|login)\b/.test(step)) return false;
-  if (/^(goto|wait|pause)\b/.test(step)) return false;
+  if (/^(goto|wait|pause|see)\b/.test(step)) return false;
   return true;
 }
 
@@ -407,7 +417,24 @@ function TabButton({
   );
 }
 
-function CriteriaTable({ criteria }: { criteria: AcceptanceCriterion[] }) {
+function CriteriaView({ audit }: { audit: Audit }) {
+  const criteria = audit.criteria ?? [];
+  const shots = criteria.flatMap((item, index) =>
+    item.screenshot
+      ? [
+          {
+            id: item.id,
+            src: backend().screenshotSrc(audit.id, item.screenshot),
+            label: `${index + 1}. ${item.step}`,
+            at: item.screenshotAt,
+          },
+        ]
+      : [],
+  );
+  const [focus, setFocus] = useState<string | null>(
+    criteria.find((item) => item.result === "fail")?.id ?? criteria[0]?.id ?? null,
+  );
+  const [shot, setShot] = useState<number | null>(null);
   if (criteria.length === 0) {
     return (
       <p className="px-3 py-3 text-[13px] text-muted-foreground">
@@ -417,9 +444,129 @@ function CriteriaTable({ criteria }: { criteria: AcceptanceCriterion[] }) {
   }
 
   return (
+    <div className="grid min-h-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]">
+      <StepTimeline
+        audit={audit}
+        focus={focus}
+        onFocus={setFocus}
+        onOpenShot={(id) => {
+          const index = shots.findIndex((item) => item.id === id);
+          if (index >= 0) setShot(index);
+        }}
+      />
+      <CriteriaTable audit={audit} focus={focus} onFocus={setFocus} />
+      {shot !== null ? (
+        <ShotLightbox
+          items={shots}
+          index={shot}
+          onIndex={setShot}
+          onClose={() => setShot(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function StepTimeline({
+  audit,
+  focus,
+  onFocus,
+  onOpenShot,
+}: {
+  audit: Audit;
+  focus: string | null;
+  onFocus: (id: string) => void;
+  onOpenShot: (id: string) => void;
+}) {
+  const criteria = audit.criteria ?? [];
+  return (
+    <ol className="border-b border-[var(--rule)] px-3 py-2 lg:border-r lg:border-b-0">
+      {criteria.map((item, index) => {
+        const active = item.id === focus;
+        return (
+          <li key={item.id} className="flex gap-2">
+            <div className="flex w-5 shrink-0 flex-col items-center">
+              <span
+                className={cn(
+                  "mt-1.5 size-2 rounded-full",
+                  item.result === "fail"
+                    ? "bg-red-600"
+                    : item.result === "pass"
+                      ? "bg-emerald-600"
+                      : "bg-muted-foreground/40",
+                )}
+              />
+              {index < criteria.length - 1 ? (
+                <span className="w-px flex-1 bg-[var(--rule)]" />
+              ) : null}
+            </div>
+            <div
+              className={cn(
+                "mb-2 min-w-0 flex-1 rounded-[3px] border px-1.5 py-1.5",
+                active
+                  ? "border-[var(--seal)] bg-muted/60"
+                  : "border-transparent hover:bg-muted/40",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => onFocus(item.id)}
+                className="w-full text-left"
+              >
+                <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="tabular-nums">{index + 1}</span>
+                  <span className={cn("font-medium capitalize", RESULT_INK[item.result])}>
+                    {item.result}
+                  </span>
+                </p>
+                <p className="truncate font-mono text-[12px]">{item.step}</p>
+              </button>
+              {item.screenshot ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenShot(item.id)}
+                  className="mt-1.5 block w-full"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <span className="relative block">
+                    <img
+                      src={backend().screenshotSrc(audit.id, item.screenshot)}
+                      alt=""
+                      className="w-full rounded-[2px] border border-[var(--rule)] object-cover object-top"
+                    />
+                    {item.screenshotAt ? (
+                      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 to-transparent px-1.5 pb-1 pt-3 text-center text-[11px] text-white">
+                        {formatShotTime(item.screenshotAt)}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              ) : (
+                <p className="mt-1 text-[11px] text-muted-foreground">No shot</p>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function CriteriaTable({
+  audit,
+  focus,
+  onFocus,
+}: {
+  audit: Audit;
+  focus: string | null;
+  onFocus: (id: string) => void;
+}) {
+  const criteria = audit.criteria ?? [];
+  return (
     <table className="probe-table">
       <thead>
         <tr>
+          <th className="w-10">#</th>
           <th className="w-20">Result</th>
           <th>Step</th>
           <th>Expected</th>
@@ -427,8 +574,16 @@ function CriteriaTable({ criteria }: { criteria: AcceptanceCriterion[] }) {
         </tr>
       </thead>
       <tbody>
-        {criteria.map((item) => (
-          <tr key={item.id}>
+        {criteria.map((item, index) => (
+          <tr
+            key={item.id}
+            onClick={() => onFocus(item.id)}
+            className={cn(
+              "cursor-default",
+              item.id === focus && "bg-muted/60",
+            )}
+          >
+            <td className="tabular-nums text-muted-foreground">{index + 1}</td>
             <td>
               <span className={cn("text-[12px] font-medium capitalize", RESULT_INK[item.result])}>
                 {item.result}
@@ -610,6 +765,125 @@ function TestsTable({ tests }: { tests: Audit["tests"] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function ShotLightbox({
+  items,
+  index,
+  onIndex,
+  onClose,
+}: {
+  items: { src: string; label: string; at?: string }[];
+  index: number;
+  onIndex: (index: number) => void;
+  onClose: () => void;
+}) {
+  const current = items[index];
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+      if (event.key === "ArrowLeft" && index > 0) onIndex(index - 1);
+      if (event.key === "ArrowRight" && index < items.length - 1) onIndex(index + 1);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, items.length, onClose, onIndex]);
+
+  useEffect(() => {
+    const active = strip.current?.querySelector("[data-active='true']");
+    active?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [index]);
+
+  if (!current) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/92"
+      role="dialog"
+      aria-modal="true"
+      aria-label={current.label}
+      onClick={onClose}
+    >
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/70 to-transparent px-4 pb-8 pt-4 text-center">
+        {current.at ? (
+          <p className="text-[15px] font-medium text-white">
+            {formatShotTime(current.at)}
+          </p>
+        ) : null}
+        <p className="mt-0.5 truncate text-[12px] text-white/70">{current.label}</p>
+      </div>
+      <button
+        type="button"
+        aria-label="Close"
+        className="absolute top-3 right-3 z-20 flex size-8 items-center justify-center rounded-full p-0 text-white/85 hover:bg-white/10"
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
+      >
+        <X className="size-4" strokeWidth={2} />
+      </button>
+      {index > 0 ? (
+        <button
+          type="button"
+          aria-label="Previous"
+          className="absolute top-1/2 left-3 z-20 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 p-0 text-white hover:bg-white/20"
+          onClick={(event) => {
+            event.stopPropagation();
+            onIndex(index - 1);
+          }}
+        >
+          <ChevronLeft className="size-5" strokeWidth={2} />
+        </button>
+      ) : null}
+      {index < items.length - 1 ? (
+        <button
+          type="button"
+          aria-label="Next"
+          className="absolute top-1/2 right-3 z-20 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 p-0 text-white hover:bg-white/20"
+          onClick={(event) => {
+            event.stopPropagation();
+            onIndex(index + 1);
+          }}
+        >
+          <ChevronRight className="size-5" strokeWidth={2} />
+        </button>
+      ) : null}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={current.src}
+        alt=""
+        className="absolute inset-0 m-auto max-h-[calc(100%-7.5rem)] max-w-[min(100%-5rem,1100px)] object-contain"
+        onClick={(event) => event.stopPropagation()}
+      />
+      {items.length > 1 ? (
+        <div
+          ref={strip}
+          className="absolute inset-x-0 bottom-0 z-10 flex justify-center gap-1.5 overflow-x-auto bg-gradient-to-t from-black/80 to-transparent px-4 pb-3 pt-8"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {items.map((item, itemIndex) => (
+            <button
+              key={item.src + itemIndex}
+              type="button"
+              data-active={itemIndex === index}
+              aria-label={item.label}
+              onClick={() => onIndex(itemIndex)}
+              className={cn(
+                "h-12 w-16 shrink-0 overflow-hidden rounded-[2px] border",
+                itemIndex === index
+                  ? "border-white"
+                  : "border-transparent opacity-70 hover:opacity-100",
+              )}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={item.src} alt="" className="size-full object-cover object-top" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

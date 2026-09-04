@@ -1,11 +1,17 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import type { Audit } from "@/lib/audit/types";
-import { auditFileName, renderAuditExport } from "@/lib/audit/report";
+import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
+import { redactScript } from "@/lib/audit/script-lang";
+import {
+  auditFileName,
+  collectAuditImages,
+  renderAuditExport,
+} from "@/lib/audit/report";
 import { generateDesktopPlan } from "@/lib/plans/generator";
 import { planFileName, renderPlanExport } from "@/lib/plans/report";
 import { EXPORT_META, type ExportFormat } from "@/lib/export/formats";
+import { currentPreparedBy } from "@/lib/operator";
 import { isKind, isPlatform } from "@/lib/plans/options";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import {
@@ -39,6 +45,18 @@ export function createTauriBackend(): ProbeBackend {
     await writeTextFile(target, contents);
   }
 
+  async function readScreenshot(auditId: string, filename: string) {
+    try {
+      const encoded = await invoke<string>("read_audit_file", {
+        id: auditId,
+        filename,
+      });
+      return `data:image/png;base64,${encoded}`;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     kind: "tauri",
     async listAudits() {
@@ -64,6 +82,24 @@ export function createTauriBackend(): ProbeBackend {
     renameAudit(id, label) {
       return invoke<Audit>("rename_audit", { id, label });
     },
+    updateAudit(id, input: UpdateAuditInput) {
+      return invoke<Audit>("update_audit", {
+        id,
+        input: {
+          label: input.label,
+          targetUrl: input.targetUrl,
+          script: input.script.trim() ? redactScript(input.script) : "",
+          raw: input.script,
+          headed: input.headed,
+        },
+      });
+    },
+    auditScript(id) {
+      return invoke<string>("audit_script", { id });
+    },
+    deleteAudit(id) {
+      return invoke<void>("delete_audit", { id });
+    },
     draftSteps(input: DraftStepsInput) {
       return invoke<string>("draft_steps", { input });
     },
@@ -83,18 +119,28 @@ export function createTauriBackend(): ProbeBackend {
     renamePlan(id, appName) {
       return invoke<DesktopPlan>("rename_plan", { id, appName });
     },
+    deletePlan(id) {
+      return invoke<void>("delete_plan", { id });
+    },
     screenshotSrc(auditId, filename) {
       if (!auditsDir) return "";
       return convertFileSrc(`${auditsDir}/${auditId}/${filename}`);
     },
-    async exportReport(kind, id, format) {
+    readScreenshot,
+    async exportReport(kind, id, format, scope = "full") {
       if (kind === "audit") {
         const audit = await invoke<Audit | null>("get_audit", { id });
         if (!audit) throw new Error("Audit not found");
+        const images =
+          format === "html"
+            ? await collectAuditImages(audit, (filename) =>
+                readScreenshot(audit.id, filename),
+              )
+            : {};
         await saveReport(
           format,
-          auditFileName(audit, format),
-          renderAuditExport(audit, format),
+          auditFileName(audit, format, scope),
+          renderAuditExport(audit, format, images, scope, currentPreparedBy()),
         );
         return;
       }
@@ -103,7 +149,7 @@ export function createTauriBackend(): ProbeBackend {
       await saveReport(
         format,
         planFileName(plan, format),
-        renderPlanExport(plan, format),
+        renderPlanExport(plan, format, currentPreparedBy()),
       );
     },
     demoUrl: () => invoke<string>("demo_url"),

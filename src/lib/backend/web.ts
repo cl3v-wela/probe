@@ -1,5 +1,6 @@
-import type { Audit } from "@/lib/audit/types";
+import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
+import { readOperatorName } from "@/lib/operator";
 import type {
   AuditSummary,
   DraftStepsInput,
@@ -22,6 +23,15 @@ async function getOrNull<T>(url: string): Promise<T | null> {
   const response = await fetch(url, { cache: "no-store" });
   if (response.status === 404) return null;
   return readJson<T>(response);
+}
+
+function blobToDataUri(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read image"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function postJson<T>(url: string, payload: unknown) {
@@ -57,6 +67,20 @@ export function createWebBackend(): ProbeBackend {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label }),
       }).then((response) => readJson<Audit>(response)),
+    updateAudit: (id, input: UpdateAuditInput) =>
+      fetch(`/api/audits/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      }).then((response) => readJson<Audit>(response)),
+    auditScript: (id) =>
+      fetch(`/api/audits/${id}/script`, { cache: "no-store" }).then((response) =>
+        readJson<{ script: string }>(response).then((body) => body.script),
+      ),
+    deleteAudit: (id) =>
+      fetch(`/api/audits/${id}`, { method: "DELETE" }).then((response) =>
+        readJson<{ ok: boolean }>(response).then(() => undefined),
+      ),
     draftSteps: (input: DraftStepsInput) =>
       postJson<{ script: string }>("/api/ai/draft-steps", input).then(
         (body) => body.script,
@@ -74,11 +98,22 @@ export function createWebBackend(): ProbeBackend {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ appName }),
       }).then((response) => readJson<DesktopPlan>(response)),
+    deletePlan: (id) =>
+      fetch(`/api/plans/${id}`, { method: "DELETE" }).then((response) =>
+        readJson<{ ok: boolean }>(response).then(() => undefined),
+      ),
     screenshotSrc: (auditId, filename) =>
       `/api/audits/${auditId}/files/${filename}`,
-    async exportReport(kind, id, format) {
+    async readScreenshot(auditId, filename) {
+      const response = await fetch(`/api/audits/${auditId}/files/${filename}`);
+      if (!response.ok) return null;
+      return blobToDataUri(await response.blob());
+    },
+    async exportReport(kind, id, format, scope = "full") {
       const anchor = document.createElement("a");
-      anchor.href = `/api/${kind}s/${id}/markdown?format=${format}`;
+      const scopeQuery = kind === "audit" ? `&scope=${scope}` : "";
+      const by = encodeURIComponent(readOperatorName());
+      anchor.href = `/api/${kind}s/${id}/markdown?format=${format}${scopeQuery}&by=${by}`;
       anchor.download = "";
       anchor.rel = "noopener";
       document.body.append(anchor);

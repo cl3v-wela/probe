@@ -55,6 +55,15 @@ export function clearAuditDraft() {
   }
 }
 
+export function clearAuditForm() {
+  try {
+    sessionStorage.removeItem(AUDIT_DRAFT_KEY);
+    localStorage.removeItem(AUDIT_FORM_KEY);
+  } catch {
+    // Private mode.
+  }
+}
+
 export function takeAuditDraft(): AuditDraft | null {
   const draft = peekAuditDraft();
   if (draft) clearAuditDraft();

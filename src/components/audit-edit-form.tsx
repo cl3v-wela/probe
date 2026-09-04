@@ -1,0 +1,228 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { readAiSettings } from "@/lib/ai/config";
+import type { Audit } from "@/lib/audit/types";
+import { backend } from "@/lib/backend";
+import { useToast } from "@/components/shell/toast";
+
+const SCRIPT_HINT = `goto /login
+fill Email you@company.com
+fill Password hunter2
+click Sign in
+pause
+go to Enrollees`;
+
+export function AuditEditForm({
+  audit,
+  onSaved,
+}: {
+  audit: Audit;
+  onSaved: (next: Audit) => void;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [name, setName] = useState(audit.label);
+  const [url, setUrl] = useState(audit.targetUrl);
+  const [goal, setGoal] = useState("");
+  const [script, setScript] = useState(audit.script ?? "");
+  const [headed, setHeaded] = useState(Boolean(audit.headed));
+  const [busy, setBusy] = useState<"save" | "run" | "draft" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [baseline, setBaseline] = useState(() =>
+    formKey(audit.label, audit.targetUrl, "", audit.script ?? "", Boolean(audit.headed)),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    backend()
+      .auditScript(audit.id)
+      .then((raw) => {
+        if (cancelled) return;
+        setScript(raw);
+        setBaseline(formKey(audit.label, audit.targetUrl, "", raw, Boolean(audit.headed)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [audit.id, audit.label, audit.targetUrl, audit.headed]);
+
+  const dirty = formKey(name, url, goal, script, headed) !== baseline;
+
+  async function persist() {
+    const next = await backend().updateAudit(audit.id, {
+      label: name,
+      targetUrl: url,
+      script,
+      headed,
+    });
+    window.dispatchEvent(new Event("probe-records"));
+    setBaseline(formKey(name, url, goal, script, headed));
+    onSaved(next);
+    return next;
+  }
+
+  async function save() {
+    setBusy("save");
+    setError(null);
+    try {
+      const next = await persist();
+      toast(`Saved “${next.label}”.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function inspect() {
+    setBusy("run");
+    setError(null);
+    try {
+      await persist();
+      const next = await backend().startAudit({
+        source: "url",
+        url,
+        label: name.trim() || undefined,
+        maxPages: audit.maxPages,
+        interact: audit.interact,
+        script,
+        headed: headed || Boolean(script.trim()),
+      });
+      router.push(`/audits?id=${next.id}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(null);
+    }
+  }
+
+  async function draft() {
+    setBusy("draft");
+    setError(null);
+    try {
+      const ai = readAiSettings();
+      const next = await backend().draftSteps({
+        url,
+        goal,
+        apiKey: ai.apiKey,
+        baseUrl: ai.baseUrl,
+        model: ai.model,
+      });
+      setScript(next);
+      if (/\bpause\b/i.test(next)) setHeaded(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="px-3 py-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-40 flex-1">
+          <span className="mb-1 block text-[12px] text-muted-foreground">Name</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className="probe-input"
+            disabled={busy !== null}
+          />
+        </label>
+        <label className="min-w-56 flex-[2]">
+          <span className="mb-1 block text-[12px] text-muted-foreground">URL</span>
+          <input
+            type="url"
+            inputMode="url"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            className="probe-input"
+            disabled={busy !== null}
+          />
+        </label>
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={headed}
+          onChange={(event) => setHeaded(event.target.checked)}
+          disabled={busy !== null}
+          className="size-3.5 accent-[var(--seal)]"
+        />
+        Show the browser while Probe runs
+      </label>
+      <div className="mt-2 flex gap-2">
+        <textarea
+          rows={2}
+          value={goal}
+          onChange={(event) => setGoal(event.target.value)}
+          placeholder="Sign in, wait for OTP, then open the page under test."
+          disabled={busy !== null}
+          className="min-h-12 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+        />
+        <button
+          type="button"
+          className="probe-btn self-start"
+          disabled={busy !== null}
+          onClick={() => void draft()}
+        >
+          {busy === "draft" ? "Drafting…" : "Draft steps"}
+        </button>
+      </div>
+      <label className="mt-2 block text-[12px] text-muted-foreground">
+        Steps — one per line: goto, go to, click, fill, see, wait, pause.
+      </label>
+      <textarea
+        rows={8}
+        value={script}
+        onChange={(event) => setScript(event.target.value)}
+        placeholder={SCRIPT_HINT}
+        disabled={busy !== null}
+        className="mt-1 min-h-36 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+      />
+      {error ? (
+        <p className="mt-2 text-[12px] text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-2 flex justify-end gap-1.5">
+        {dirty || busy === "save" ? (
+          <button
+            type="button"
+            className="probe-btn"
+            disabled={busy !== null}
+            onClick={() => void save()}
+          >
+            {busy === "save" ? "Saving…" : "Save"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="probe-btn-primary"
+          disabled={busy !== null}
+          onClick={() => void inspect()}
+        >
+          {busy === "run" ? "Starting…" : "Inspect"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function formKey(
+  name: string,
+  url: string,
+  goal: string,
+  script: string,
+  headed: boolean,
+) {
+  return JSON.stringify({
+    name: name.trim(),
+    url,
+    goal,
+    script,
+    headed,
+  });
+}

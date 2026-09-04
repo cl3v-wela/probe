@@ -48,6 +48,16 @@ fn save_plan(state: State<'_, AppState>, plan: Value) -> Result<(), String> {
     store::save_plan(&state.data_dir, &plan)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateAuditInput {
+    label: String,
+    target_url: String,
+    script: String,
+    raw: String,
+    headed: bool,
+}
+
 #[tauri::command]
 fn rename_audit(
     state: State<'_, AppState>,
@@ -58,12 +68,53 @@ fn rename_audit(
 }
 
 #[tauri::command]
+fn update_audit(
+    state: State<'_, AppState>,
+    id: String,
+    input: UpdateAuditInput,
+) -> Result<Value, String> {
+    store::update_audit(
+        &state.data_dir,
+        &id,
+        &input.label,
+        &input.target_url,
+        &input.script,
+        &input.raw,
+        input.headed,
+    )
+}
+
+#[tauri::command]
+fn audit_script(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    store::audit_script(&state.data_dir, &id)
+}
+
+#[tauri::command]
 fn rename_plan(
     state: State<'_, AppState>,
     id: String,
     appName: String,
 ) -> Result<Value, String> {
     store::rename_plan(&state.data_dir, &id, &appName)
+}
+
+#[tauri::command]
+fn delete_audit(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    store::delete_audit(&state.data_dir, &id)
+}
+
+#[tauri::command]
+fn delete_plan(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    store::delete_plan(&state.data_dir, &id)
+}
+
+#[tauri::command]
+fn read_audit_file(
+    state: State<'_, AppState>,
+    id: String,
+    filename: String,
+) -> Result<String, String> {
+    store::read_audit_file(&state.data_dir, &id, &filename)
 }
 
 #[tauri::command]
@@ -213,7 +264,12 @@ pub fn run() {
             get_plan,
             save_plan,
             rename_audit,
+            update_audit,
+            audit_script,
             rename_plan,
+            delete_audit,
+            delete_plan,
+            read_audit_file,
             start_audit,
             continue_audit,
             stop_audit,
