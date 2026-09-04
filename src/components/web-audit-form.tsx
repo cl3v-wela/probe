@@ -4,13 +4,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { backend } from "@/lib/backend";
 
-const fieldClass =
-  "h-10 w-full rounded-lg border border-input bg-white px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
-const primaryBtn =
-  "inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/80 disabled:opacity-60";
-const outlineBtn =
-  "inline-flex h-10 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-medium hover:bg-muted disabled:opacity-60 sm:w-auto";
-
 export function WebAuditForm() {
   return (
     <Suspense fallback={<Form initialError={undefined} />}>
@@ -51,57 +44,53 @@ function Form({ initialError }: { initialError?: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <form
-        action="/api/audits"
-        method="post"
-        onSubmit={(event) => start("url", event)}
-        className="flex flex-col gap-4"
-      >
-        <input type="hidden" name="source" value="url" />
-        <input type="hidden" name="maxPages" value="4" />
-        <input type="hidden" name="interact" value="1" />
-        <div className="flex flex-col gap-2">
-          <label htmlFor="target-url" className="text-sm font-medium">
-            Product URL
+    <div className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)]">
+      <div className="flex items-center gap-2 px-3 py-1.5">
+        <form
+          action="/api/audits"
+          method="post"
+          onSubmit={(event) => start("url", event)}
+          className="flex min-w-0 flex-1 items-center gap-2"
+        >
+          <input type="hidden" name="source" value="url" />
+          <input type="hidden" name="maxPages" value="4" />
+          <input type="hidden" name="interact" value="1" />
+          <label htmlFor="target-url" className="shrink-0 text-[12px] text-muted-foreground">
+            URL
           </label>
           <input
             id="target-url"
             name="url"
             type="url"
             inputMode="url"
-            placeholder="http://localhost:4000 or https://your-app.com"
+            placeholder="http://localhost:4000"
             required
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            className={fieldClass}
+            className="probe-input flex-1"
           />
-          <p className="text-xs leading-5 text-muted-foreground">
-            Probe opens a real Chromium, crawls a few same-origin pages, and
-            writes a release report. It works on localhost.
-          </p>
-        </div>
-        {error ? (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <button type="submit" className={primaryBtn} disabled={busy !== null}>
-          {busy === "url" ? "Starting…" : "Inspect this URL"}
-        </button>
-      </form>
-      <form
-        action="/api/audits"
-        method="post"
-        onSubmit={(event) => start("demo", event)}
-      >
-        <input type="hidden" name="source" value="demo" />
-        <input type="hidden" name="maxPages" value="4" />
-        <input type="hidden" name="interact" value="1" />
-        <button type="submit" className={outlineBtn} disabled={busy !== null}>
-          {busy === "demo" ? "Starting…" : "Inspect the demo product"}
-        </button>
-      </form>
+          <button type="submit" className="probe-btn-primary" disabled={busy !== null}>
+            {busy === "url" ? "Starting…" : "Inspect"}
+          </button>
+        </form>
+        <form
+          action="/api/audits"
+          method="post"
+          onSubmit={(event) => start("demo", event)}
+        >
+          <input type="hidden" name="source" value="demo" />
+          <input type="hidden" name="maxPages" value="4" />
+          <input type="hidden" name="interact" value="1" />
+          <button type="submit" className="probe-btn" disabled={busy !== null}>
+            {busy === "demo" ? "Starting…" : "Demo"}
+          </button>
+        </form>
+      </div>
+      {error ? (
+        <p className="px-3 pb-1.5 text-[12px] text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -61,5 +61,6 @@ export function createWebBackend(): ProbeBackend {
       anchor.click();
       anchor.remove();
     },
+    demoUrl: () => Promise.resolve("/sandbox"),
   };
 }

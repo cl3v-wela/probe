@@ -5,8 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { backend } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
-import type { DesktopPlan } from "@/lib/plans/types";
+import type { DesktopPlan, PlanCase } from "@/lib/plans/types";
 import { ExportMarkdownButton } from "./export-markdown-button";
+import { EmptyPane, Screen } from "./shell/screen";
 
 type State =
   | { phase: "loading" }
@@ -15,22 +16,16 @@ type State =
 
 export function PlanView() {
   const id = useSearchParams().get("id");
-  if (!id) return <Unavailable />;
+  if (!id) {
+    return (
+      <Screen title="Playbook">
+        <EmptyPane title="No playbook selected">
+          Choose one from the sidebar, or draft a new one from Desktop plan.
+        </EmptyPane>
+      </Screen>
+    );
+  }
   return <PlanLoader key={id} id={id} />;
-}
-
-function Unavailable({ message }: { message?: string }) {
-  return (
-    <>
-      <h1 className="font-heading text-3xl">Playbook unavailable</h1>
-      <p className="mt-3 text-sm text-destructive">
-        {message ?? "Plan not found."}
-      </p>
-      <Link href="/plans" className="mt-4 inline-block text-sm underline">
-        Draft another
-      </Link>
-    </>
-  );
 }
 
 function PlanLoader({ id }: { id: string }) {
@@ -57,53 +52,93 @@ function PlanLoader({ id }: { id: string }) {
   }, [id]);
 
   if (state.phase === "loading") {
-    return <p className="text-sm text-muted-foreground">Loading…</p>;
+    return (
+      <Screen title="Playbook">
+        <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>
+      </Screen>
+    );
   }
 
   if (state.phase === "missing") {
-    return <Unavailable message={state.message} />;
+    return (
+      <Screen title="Playbook">
+        <EmptyPane title="Playbook unavailable">
+          {state.message ?? "Plan not found."}{" "}
+          <Link
+            href="/plans"
+            className="text-foreground underline-offset-2 hover:underline"
+          >
+            Draft another
+          </Link>
+        </EmptyPane>
+      </Screen>
+    );
   }
 
   const { plan } = state;
   return (
+    <Screen
+      title={plan.appName}
+      description={`${plan.platform} · ${plan.kind} · ${plan.cases.length} cases · ${formatDate(plan.createdAt)}`}
+      actions={
+        <ExportMarkdownButton kind="plan" id={plan.id}>
+          Export
+        </ExportMarkdownButton>
+      }
+    >
+      {plan.summary ? (
+        <p className="border-b border-[var(--rule)] px-3 py-2 text-[13px] leading-5">
+          {plan.summary}
+        </p>
+      ) : null}
+      <CasesTable cases={plan.cases} />
+    </Screen>
+  );
+}
+
+function CasesTable({ cases }: { cases: PlanCase[] }) {
+  return (
+    <table className="probe-table">
+      <thead>
+        <tr>
+          <th className="w-10">#</th>
+          <th className="w-32">Area</th>
+          <th>Case</th>
+          <th>Expected</th>
+        </tr>
+      </thead>
+      <tbody>
+        {cases.map((item, index) => (
+          <CaseRow key={item.id} item={item} index={index} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function CaseRow({ item, index }: { item: PlanCase; index: number }) {
+  const [open, setOpen] = useState(false);
+
+  return (
     <>
-      <p className="text-xs font-medium tracking-[0.22em] text-[var(--seal)] uppercase">
-        Desktop playbook
-      </p>
-      <h1 className="font-heading mt-2 text-4xl">{plan.appName}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {plan.platform} · {plan.kind} · {plan.cases.length} cases ·{" "}
-        {formatDate(plan.createdAt)}
-      </p>
-      <p className="mt-5 text-[1.05rem] leading-7">{plan.summary}</p>
-      <ExportMarkdownButton kind="plan" id={plan.id} className="mt-6">
-        Download markdown playbook
-      </ExportMarkdownButton>
-      <ol className="mt-10 flex flex-col gap-5">
-        {plan.cases.map((item, index) => (
-          <li
-            key={item.id}
-            className="rounded-xl border border-[var(--rule)] bg-card p-5"
-          >
-            <p className="text-xs uppercase tracking-wider text-muted-foreground">
-              {String(index + 1).padStart(2, "0")} · {item.area}
-            </p>
-            <h2 className="mt-1 text-lg font-medium">{item.title}</h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              {item.why}
-            </p>
-            <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm leading-6">
+      <tr className="cursor-default" onClick={() => setOpen((value) => !value)}>
+        <td className="text-muted-foreground">{index + 1}</td>
+        <td className="text-muted-foreground">{item.area}</td>
+        <td className="font-medium">{item.title}</td>
+        <td className="text-muted-foreground">{item.expected}</td>
+      </tr>
+      {open ? (
+        <tr>
+          <td colSpan={4} className="bg-foreground/[0.02]">
+            <p className="text-[13px] leading-5">{item.why}</p>
+            <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[13px] leading-5">
               {item.steps.map((step) => (
                 <li key={step}>{step}</li>
               ))}
             </ol>
-            <p className="mt-3 text-sm">
-              <span className="font-medium">Expected: </span>
-              {item.expected}
-            </p>
-          </li>
-        ))}
-      </ol>
+          </td>
+        </tr>
+      ) : null}
     </>
   );
 }

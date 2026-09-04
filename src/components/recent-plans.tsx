@@ -1,0 +1,84 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { EmptyPane } from "@/components/shell/screen";
+import { formatDate } from "@/lib/format";
+import { backend, type PlanSummary } from "@/lib/backend";
+
+export function RecentPlans() {
+  const [plans, setPlans] = useState<PlanSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    backend()
+      .listPlans()
+      .then((list) => {
+        if (!cancelled) setPlans(list);
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : String(caught));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (error) {
+    return (
+      <p className="px-3 py-2 text-[13px] text-destructive" role="alert">
+        Could not load playbooks: {error}
+      </p>
+    );
+  }
+
+  if (plans === null) {
+    return <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>;
+  }
+
+  if (plans.length === 0) {
+    return (
+      <EmptyPane title="No playbooks">
+        Name the app above and draft a release inspection.
+      </EmptyPane>
+    );
+  }
+
+  return <PlanTable plans={plans} />;
+}
+
+function PlanTable({ plans }: { plans: PlanSummary[] }) {
+  const router = useRouter();
+
+  return (
+    <table className="probe-table">
+      <thead>
+        <tr>
+          <th>App</th>
+          <th>Platform</th>
+          <th>Kind</th>
+          <th>Cases</th>
+          <th>When</th>
+        </tr>
+      </thead>
+      <tbody>
+        {plans.map((plan) => (
+          <tr
+            key={plan.id}
+            className="cursor-default"
+            onClick={() => router.push(`/plans/view?id=${plan.id}`)}
+          >
+            <td className="font-medium">{plan.appName}</td>
+            <td className="text-muted-foreground">{plan.platform}</td>
+            <td className="text-muted-foreground">{plan.kind}</td>
+            <td>{plan.caseCount}</td>
+            <td className="text-muted-foreground">{formatDate(plan.createdAt)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

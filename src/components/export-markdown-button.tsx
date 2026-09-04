@@ -26,16 +26,12 @@ export function ExportMarkdownButton({
   }
 
   return (
-    <span className={`inline-flex flex-col gap-1 ${className}`}>
-      <button
-        type="button"
-        onClick={handleClick}
-        className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm hover:bg-muted"
-      >
+    <span className={`inline-flex items-center gap-2 ${className}`}>
+      <button type="button" onClick={handleClick} className="probe-btn">
         {children}
       </button>
       {error ? (
-        <span className="text-xs text-destructive" role="alert">
+        <span className="text-[12px] text-destructive" role="alert">
           {error}
         </span>
       ) : null}

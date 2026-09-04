@@ -80,5 +80,6 @@ export function createTauriBackend(): ProbeBackend {
         planToMarkdown(plan),
       );
     },
+    demoUrl: () => invoke<string>("demo_url"),
   };
 }

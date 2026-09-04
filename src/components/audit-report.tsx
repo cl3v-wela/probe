@@ -1,56 +1,44 @@
 "use client";
 
-import Link from "next/link";
+import { useState, type ReactNode } from "react";
 import type { Audit, Finding, Severity } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
-import { ExportMarkdownButton } from "./export-markdown-button";
 
 const SEVERITY_STYLES: Record<Severity, string> = {
-  critical: "bg-red-100 text-red-800 border-red-200",
-  high: "bg-orange-100 text-orange-900 border-orange-200",
-  medium: "bg-amber-100 text-amber-900 border-amber-200",
-  low: "bg-stone-100 text-stone-700 border-stone-200",
-  info: "bg-sky-100 text-sky-900 border-sky-200",
+  critical: "bg-red-100 text-red-800",
+  high: "bg-orange-100 text-orange-900",
+  medium: "bg-amber-100 text-amber-900",
+  low: "bg-stone-100 text-stone-700",
+  info: "bg-sky-100 text-sky-900",
 };
 
+type Tab = "findings" | "pages" | "tests";
+
 export function AuditReport({ audit }: { audit: Audit }) {
+  const [tab, setTab] = useState<Tab>("findings");
+
   if (audit.status === "queued" || audit.status === "running") {
     return (
-      <div className="max-w-xl py-6">
-        <p className="text-xs font-medium tracking-[0.22em] text-[var(--seal)] uppercase">
-          Live inspection
-        </p>
-        <h1 className="font-heading mt-2 text-4xl">{audit.label}</h1>
-        <p className="mt-4 text-sm text-muted-foreground">{audit.targetUrl}</p>
-        <div className="mt-8 overflow-hidden rounded-xl border border-[var(--rule)] bg-card p-6">
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="h-full w-1/2 rounded-full bg-[var(--seal)]" />
-          </div>
-          <p className="mt-4 font-medium">{audit.progress}</p>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Chromium is moving through the product the way a tired QA hire
-            would on a Friday: load, listen, click, screenshot, then write it
-            down. This page updates every two seconds.
-          </p>
+      <div className="flex flex-col gap-2 px-3 py-3">
+        <p className="break-all text-[12px] text-muted-foreground">{audit.targetUrl}</p>
+        <div className="h-1 overflow-hidden rounded-[2px] bg-muted">
+          <div className="h-full w-1/2 bg-[var(--seal)]" />
         </div>
+        <p className="text-[13px]">{audit.progress}</p>
       </div>
     );
   }
 
   if (audit.status === "failed") {
     return (
-      <div className="max-w-xl py-6">
-        <h1 className="font-heading text-3xl">Inspection failed</h1>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          Probe could not finish {audit.targetUrl}.
+      <div className="px-3 py-3">
+        <p className="text-[13px] text-muted-foreground">
+          Could not finish {audit.targetUrl}.
         </p>
-        <p className="mt-4 rounded-lg bg-destructive/10 p-3 font-mono text-sm text-destructive">
+        <pre className="mt-2 overflow-x-auto bg-destructive/10 px-2 py-1.5 font-mono text-[12px] text-destructive">
           {audit.error || "Unknown error"}
-        </p>
-        <Link href="/" className="mt-6 inline-block text-sm underline">
-          Try another URL
-        </Link>
+        </pre>
       </div>
     );
   }
@@ -63,198 +51,255 @@ export function AuditReport({ audit }: { audit: Audit }) {
   };
 
   return (
-    <div className="flex flex-col gap-10 pb-16">
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-        <div className="max-w-2xl">
-          <p className="text-xs font-medium tracking-[0.22em] text-[var(--seal)] uppercase">
-            Inspection report
-          </p>
-          <h1 className="font-heading mt-2 text-4xl leading-tight">{audit.label}</h1>
-          <p className="mt-3 break-all text-sm text-muted-foreground">
-            {audit.targetUrl}
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {formatDate(audit.createdAt)} · {audit.pages.length} pages ·{" "}
-            {Math.round((audit.durationMs ?? 0) / 1000)}s
-          </p>
-        </div>
-        <div className="flex items-end gap-5">
-          <div className="grid size-24 place-items-center rounded-full border-2 border-[var(--seal)] bg-card">
-            <div className="text-center">
-              <div className="font-heading text-3xl leading-none">{audit.score}</div>
-              <div className="mt-1 text-[10px] tracking-[0.18em] uppercase">
-                /100
-              </div>
-            </div>
-          </div>
-          <div>
-            <div className="font-heading text-xl">{releaseCopy(audit.releaseCall)}</div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {counts.critical} critical · {counts.high} high · {counts.medium}{" "}
-              medium · {counts.low} low
-            </p>
-            <ExportMarkdownButton kind="audit" id={audit.id} className="mt-3">
-              Download markdown report
-            </ExportMarkdownButton>
-          </div>
-        </div>
+    <div className="flex min-h-full flex-col">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--rule)] px-3 py-1.5 text-[12px] text-muted-foreground">
+        <span className="break-all text-foreground">{audit.targetUrl}</span>
+        <span>
+          {audit.pages.length} pages · {Math.round((audit.durationMs ?? 0) / 1000)}s ·{" "}
+          {formatDate(audit.createdAt)}
+        </span>
+        <span>
+          {counts.critical}c · {counts.high}h · {counts.medium}m · {counts.low}l
+        </span>
+        <span className="ml-auto font-medium text-foreground">
+          {audit.score}/100 · {releaseCopy(audit.releaseCall)}
+        </span>
       </div>
 
       {audit.summary ? (
-        <section className="max-w-3xl whitespace-pre-wrap text-[1.05rem] leading-7">
+        <p className="border-b border-[var(--rule)] px-3 py-2 text-[13px] leading-5">
           {audit.summary}
-        </section>
+        </p>
       ) : null}
 
-      <nav className="flex flex-wrap gap-4 text-sm">
-        <a href="#findings" className="underline-offset-4 hover:underline">
-          Findings ({audit.findings.length})
-        </a>
-        <a href="#pages" className="underline-offset-4 hover:underline">
-          Pages ({audit.pages.length})
-        </a>
-        <a href="#tests" className="underline-offset-4 hover:underline">
-          Tests ({audit.tests.length})
-        </a>
-      </nav>
-
-      <section id="findings">
-        <h2 className="font-heading text-2xl">Findings</h2>
-        {audit.findings.length === 0 ? (
-          <p className="mt-4 text-sm text-muted-foreground">
-            No defects recorded. If this is a real product, add a second URL
-            with a form or a logged-out error state and run Probe again.
-          </p>
-        ) : (
-          <div className="mt-4 flex flex-col gap-4">
-            {audit.findings.map((finding) => (
-              <FindingCard key={finding.id} finding={finding} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section id="pages">
-        <h2 className="font-heading text-2xl">Pages</h2>
-        <div className="mt-4 grid gap-6 md:grid-cols-2">
-          {audit.pages.map((page) => (
-            <article
-              key={page.url}
-              className="overflow-hidden rounded-xl border border-[var(--rule)] bg-card"
-            >
-              {page.screenshotDesktop ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={backend().screenshotSrc(audit.id, page.screenshotDesktop)}
-                  alt={`Desktop screenshot of ${page.url}`}
-                  className="h-44 w-full object-cover object-top"
-                />
-              ) : (
-                <div className="grid h-44 place-items-center text-sm text-muted-foreground">
-                  No screenshot
-                </div>
-              )}
-              <div className="space-y-1 p-4">
-                <h3 className="font-medium leading-snug">
-                  {page.title || "Untitled page"}
-                </h3>
-                <p className="break-all text-xs text-muted-foreground">
-                  {page.url}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  HTTP {page.status ?? "—"} · {page.loadMs}ms ·{" "}
-                  {page.consoleErrors.length} console errors
-                </p>
-                {page.screenshotMobile ? (
-                  <details className="text-xs">
-                    <summary className="cursor-pointer underline">
-                      Mobile screenshot
-                    </summary>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={backend().screenshotSrc(audit.id, page.screenshotMobile)}
-                      alt={`Mobile screenshot of ${page.url}`}
-                      className="mt-2 w-48 rounded-md border border-[var(--rule)]"
-                    />
-                  </details>
-                ) : null}
-              </div>
-            </article>
-          ))}
+      <div className="probe-chrome flex items-center gap-2 border-b border-[var(--rule)] px-3 py-1.5">
+        <div className="probe-seg" role="tablist">
+          <TabButton current={tab} id="findings" onSelect={setTab}>
+            Findings ({audit.findings.length})
+          </TabButton>
+          <TabButton current={tab} id="pages" onSelect={setTab}>
+            Pages ({audit.pages.length})
+          </TabButton>
+          <TabButton current={tab} id="tests" onSelect={setTab}>
+            Tests ({audit.tests.length})
+          </TabButton>
         </div>
-      </section>
+      </div>
 
-      <section id="tests">
-        <h2 className="font-heading text-2xl">Tests to keep</h2>
-        <div className="mt-4 flex flex-col gap-4">
-          {audit.tests.map((test) => (
-            <article
-              key={test.id}
-              className="rounded-xl border border-[var(--rule)] bg-card p-4"
-            >
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">
-                {test.area}
-              </p>
-              <h3 className="mt-1 font-medium">{test.title}</h3>
-              <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm leading-6">
-                {test.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-              <p className="mt-3 text-sm">
-                <span className="font-medium">Expected: </span>
-                {test.expected}
-              </p>
-            </article>
-          ))}
-        </div>
-      </section>
+      {tab === "findings" ? <FindingsTable findings={audit.findings} /> : null}
+      {tab === "pages" ? <PagesTable audit={audit} /> : null}
+      {tab === "tests" ? <TestsTable tests={audit.tests} /> : null}
     </div>
   );
 }
 
-function FindingCard({ finding }: { finding: Finding }) {
+function TabButton({
+  current,
+  id,
+  onSelect,
+  children,
+}: {
+  current: Tab;
+  id: Tab;
+  onSelect: (tab: Tab) => void;
+  children: ReactNode;
+}) {
   return (
-    <article className="rounded-xl border border-[var(--rule)] bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          className={`inline-flex h-5 items-center rounded-full border px-2 text-xs font-medium ${SEVERITY_STYLES[finding.severity]}`}
-        >
-          {finding.severity}
-        </span>
-        <span className="inline-flex h-5 items-center rounded-full border border-border px-2 text-xs">
-          {finding.category}
-        </span>
-      </div>
-      <h3 className="mt-3 text-base font-medium">{finding.title}</h3>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        {finding.description}
+    <button
+      type="button"
+      role="tab"
+      aria-selected={current === id}
+      aria-pressed={current === id}
+      onClick={() => onSelect(id)}
+    >
+      {children}
+    </button>
+  );
+}
+
+function FindingsTable({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) {
+    return (
+      <p className="px-3 py-3 text-[13px] text-muted-foreground">
+        No defects recorded.
       </p>
-      <p className="mt-3 break-all font-mono text-xs text-muted-foreground">
-        {finding.pageUrl}
-        {finding.selector ? ` · ${finding.selector}` : ""}
-      </p>
-      {finding.evidence ? (
-        <pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs leading-5">
-          {finding.evidence}
-        </pre>
+    );
+  }
+
+  return (
+    <table className="probe-table">
+      <thead>
+        <tr>
+          <th className="w-24">Severity</th>
+          <th>Title</th>
+          <th className="w-32">Category</th>
+          <th>Page</th>
+        </tr>
+      </thead>
+      <tbody>
+        {findings.map((finding) => (
+          <FindingRow key={finding.id} finding={finding} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function FindingRow({ finding }: { finding: Finding }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <tr
+        className="cursor-default"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
+        <td>
+          <span
+            className={`inline-flex h-5 items-center rounded-[2px] px-1.5 text-[11px] font-medium ${SEVERITY_STYLES[finding.severity]}`}
+          >
+            {finding.severity}
+          </span>
+        </td>
+        <td className="font-medium">{finding.title}</td>
+        <td className="text-muted-foreground">{finding.category}</td>
+        <td className="max-w-xs truncate font-mono text-[12px] text-muted-foreground">
+          {finding.pageUrl}
+        </td>
+      </tr>
+      {open ? (
+        <tr>
+          <td colSpan={4} className="bg-foreground/[0.02]">
+            <div className="grid gap-3 py-1 sm:grid-cols-2">
+              <div>
+                <p className="text-[13px] leading-5">{finding.description}</p>
+                {finding.selector ? (
+                  <p className="mt-1 font-mono text-[12px] text-muted-foreground">
+                    {finding.selector}
+                  </p>
+                ) : null}
+                {finding.evidence ? (
+                  <pre className="mt-2 overflow-x-auto bg-muted px-2 py-1.5 font-mono text-[12px] leading-4">
+                    {finding.evidence}
+                  </pre>
+                ) : null}
+              </div>
+              <div className="grid gap-2">
+                <div>
+                  <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                    Reproduce
+                  </p>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[13px] leading-5">
+                    {finding.reproduction.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                    Fix
+                  </p>
+                  <p className="mt-1 text-[13px] leading-5">{finding.suggestedFix}</p>
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
       ) : null}
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <div>
-          <h4 className="text-xs font-medium tracking-wider uppercase">
-            Reproduce
-          </h4>
-          <ol className="mt-2 list-decimal space-y-1 pl-4 text-sm leading-6">
-            {finding.reproduction.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-        </div>
-        <div>
-          <h4 className="text-xs font-medium tracking-wider uppercase">Fix</h4>
-          <p className="mt-2 text-sm leading-6">{finding.suggestedFix}</p>
-        </div>
-      </div>
-    </article>
+    </>
+  );
+}
+
+function PagesTable({ audit }: { audit: Audit }) {
+  return (
+    <table className="probe-table">
+      <thead>
+        <tr>
+          <th className="w-28">Preview</th>
+          <th>Page</th>
+          <th className="w-20">HTTP</th>
+          <th className="w-20">Load</th>
+          <th className="w-24">Console</th>
+        </tr>
+      </thead>
+      <tbody>
+        {audit.pages.map((page) => (
+          <tr key={page.url}>
+            <td>
+              {page.screenshotDesktop ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={backend().screenshotSrc(audit.id, page.screenshotDesktop)}
+                  alt=""
+                  className="h-12 w-20 rounded-[2px] border border-[var(--rule)] object-cover object-top"
+                />
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </td>
+            <td>
+              <div className="font-medium">{page.title || "Untitled"}</div>
+              <div className="max-w-md truncate font-mono text-[12px] text-muted-foreground">
+                {page.url}
+              </div>
+            </td>
+            <td>{page.status ?? "—"}</td>
+            <td>{page.loadMs}ms</td>
+            <td>{page.consoleErrors.length}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function TestsTable({ tests }: { tests: Audit["tests"] }) {
+  if (tests.length === 0) {
+    return (
+      <p className="px-3 py-3 text-[13px] text-muted-foreground">No tests generated.</p>
+    );
+  }
+
+  return (
+    <table className="probe-table">
+      <thead>
+        <tr>
+          <th className="w-32">Area</th>
+          <th>Title</th>
+          <th>Expected</th>
+        </tr>
+      </thead>
+      <tbody>
+        {tests.map((test) => (
+          <TestRow key={test.id} test={test} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function TestRow({ test }: { test: Audit["tests"][number] }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <tr className="cursor-default" onClick={() => setOpen((value) => !value)}>
+        <td className="text-muted-foreground">{test.area}</td>
+        <td className="font-medium">{test.title}</td>
+        <td className="text-muted-foreground">{test.expected}</td>
+      </tr>
+      {open ? (
+        <tr>
+          <td colSpan={3} className="bg-foreground/[0.02]">
+            <ol className="list-decimal space-y-0.5 py-1 pl-4 text-[13px] leading-5">
+              {test.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          </td>
+        </tr>
+      ) : null}
+    </>
   );
 }

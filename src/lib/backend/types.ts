@@ -51,6 +51,8 @@ export interface ProbeBackend {
   screenshotSrc(auditId: string, filename: string): string;
   /** Hands the markdown report to the user (download or save dialog). */
   exportMarkdown(kind: "audit" | "plan", id: string): Promise<void>;
+  /** Where the Harbor demo product is being served. */
+  demoUrl(): Promise<string>;
 }
 
 export function summarizeAudit(audit: Audit): AuditSummary {

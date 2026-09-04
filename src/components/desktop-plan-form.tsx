@@ -5,9 +5,6 @@ import { Suspense, useState, type FormEvent } from "react";
 import { backend } from "@/lib/backend";
 import type { DesktopKind, DesktopPlatform } from "@/lib/plans/types";
 
-const fieldClass =
-  "h-10 w-full rounded-lg border border-input bg-white px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
-
 export function DesktopPlanForm() {
   return (
     <Suspense fallback={<Form initialError={undefined} />}>
@@ -53,88 +50,75 @@ function Form({ initialError }: { initialError?: string }) {
       action="/api/plans"
       method="post"
       onSubmit={submit}
-      className="flex flex-col gap-4"
+      className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-1.5"
     >
-      <div className="flex flex-col gap-2">
-        <label htmlFor="app-name" className="text-sm font-medium">
-          App name
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="app-name" className="text-[12px] text-muted-foreground">
+          App
         </label>
         <input
           id="app-name"
           name="appName"
-          placeholder="Northwind, Ledger, your installer name"
+          placeholder="Ledger"
           required
           value={appName}
           onChange={(event) => setAppName(event.target.value)}
-          className={fieldClass}
+          className="probe-input w-44"
         />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-2">
-          <label htmlFor="platform" className="text-sm font-medium">
-            Platform
-          </label>
-          <select
-            id="platform"
-            name="platform"
-            value={platform}
-            onChange={(event) =>
-              setPlatform(event.target.value as DesktopPlatform)
-            }
-            className={fieldClass}
-          >
-            <option value="macos">macOS</option>
-            <option value="windows">Windows</option>
-            <option value="linux">Linux</option>
-            <option value="electron">Electron</option>
-            <option value="tauri">Tauri</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-2">
-          <label htmlFor="kind" className="text-sm font-medium">
-            What it is
-          </label>
-          <select
-            id="kind"
-            name="kind"
-            value={kind}
-            onChange={(event) => setKind(event.target.value as DesktopKind)}
-            className={fieldClass}
-          >
-            <option value="productivity">Productivity / documents</option>
-            <option value="developer">Developer tool</option>
-            <option value="media">Media</option>
-            <option value="utility">Utility / tray app</option>
-            <option value="other">Other</option>
-          </select>
-        </div>
-      </div>
-      <div className="flex flex-col gap-2">
-        <label htmlFor="features" className="text-sm font-medium">
-          Features that must not break
+        <label htmlFor="platform" className="text-[12px] text-muted-foreground">
+          Platform
         </label>
-        <textarea
+        <select
+          id="platform"
+          name="platform"
+          value={platform}
+          onChange={(event) => setPlatform(event.target.value as DesktopPlatform)}
+          className="probe-input w-32"
+        >
+          <option value="macos">macOS</option>
+          <option value="windows">Windows</option>
+          <option value="linux">Linux</option>
+          <option value="electron">Electron</option>
+          <option value="tauri">Tauri</option>
+        </select>
+        <label htmlFor="kind" className="text-[12px] text-muted-foreground">
+          Kind
+        </label>
+        <select
+          id="kind"
+          name="kind"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as DesktopKind)}
+          className="probe-input w-44"
+        >
+          <option value="productivity">Productivity</option>
+          <option value="developer">Developer tool</option>
+          <option value="media">Media</option>
+          <option value="utility">Utility / tray</option>
+          <option value="other">Other</option>
+        </select>
+        <button type="submit" disabled={busy} className="probe-btn-primary ml-auto">
+          {busy ? "Drafting…" : "Draft"}
+        </button>
+      </div>
+      <div className="mt-1.5 flex items-center gap-2">
+        <label htmlFor="features" className="shrink-0 text-[12px] text-muted-foreground">
+          Must not break
+        </label>
+        <input
           id="features"
           name="features"
-          placeholder="Offline editing, CSV export, global shortcut, auto-update, tray quit"
-          rows={4}
+          placeholder="Offline editing, CSV export, auto-update"
           value={features}
           onChange={(event) => setFeatures(event.target.value)}
-          className="min-h-24 w-full rounded-lg border border-input bg-white px-2.5 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="probe-input flex-1"
         />
       </div>
       {error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="mt-1.5 text-[12px] text-destructive" role="alert">
           {error}
         </p>
       ) : null}
-      <button
-        type="submit"
-        disabled={busy}
-        className="inline-flex h-10 w-fit items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/80 disabled:opacity-60"
-      >
-        {busy ? "Drafting…" : "Draft a desktop QA playbook"}
-      </button>
     </form>
   );
 }
