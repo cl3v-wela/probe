@@ -1,8 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Audit, CreateAuditInput } from "./types";
+import { dataRoot } from "../data-dir";
 
-const ROOT = path.join(process.cwd(), ".data", "audits");
+const ROOT = path.join(dataRoot(), "audits");
 
 function auditDir(id: string) {
   return path.join(ROOT, id);

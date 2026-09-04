@@ -22,10 +22,7 @@ export async function runAudit(id: string): Promise<Audit> {
 
   let browser: Browser | undefined;
   try {
-    browser = await chromium.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage"],
-    });
+    browser = await launchBrowser();
     const startUrl = new URL(existing.targetUrl);
     const queue = [startUrl.href];
     const visited = new Set<string>();
@@ -83,6 +80,43 @@ export async function runAudit(id: string): Promise<Audit> {
   } finally {
     await browser?.close().catch(() => undefined);
   }
+}
+
+/**
+ * PROBE_BROWSER picks the Chromium to drive:
+ * - unset / "bundled": the Playwright-managed Chromium (web server default)
+ * - "chrome" | "msedge": a system-installed browser via Playwright channels
+ * - "auto": try chrome, then msedge, then the bundled Chromium (desktop app)
+ * PROBE_BROWSER_PATH overrides everything with an explicit executable.
+ */
+async function launchBrowser(): Promise<Browser> {
+  const args = ["--no-sandbox", "--disable-dev-shm-usage"];
+  const explicit = process.env.PROBE_BROWSER_PATH;
+  if (explicit) {
+    return chromium.launch({ headless: true, args, executablePath: explicit });
+  }
+
+  const mode = process.env.PROBE_BROWSER || "bundled";
+  const channels =
+    mode === "auto"
+      ? ["chrome", "msedge", undefined]
+      : mode === "bundled"
+        ? [undefined]
+        : [mode];
+
+  let lastError: unknown;
+  for (const channel of channels) {
+    try {
+      return await chromium.launch({ headless: true, args, channel });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(
+    `No Chromium available to run the inspection (${
+      lastError instanceof Error ? lastError.message.split("\n")[0] : lastError
+    }). Install Google Chrome or Microsoft Edge, or run \`npx playwright install chromium\`.`,
+  );
 }
 
 async function inspectPage(

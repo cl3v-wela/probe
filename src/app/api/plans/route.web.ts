@@ -1,25 +1,11 @@
 import { generateDesktopPlan } from "@/lib/plans/generator";
 import { listPlans, savePlan } from "@/lib/plans/store";
 import type { DesktopKind, DesktopPlatform } from "@/lib/plans/types";
+import { isKind, isPlatform } from "@/lib/plans/options";
 import { isFormPost, redirectTo } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const PLATFORMS: DesktopPlatform[] = [
-  "windows",
-  "macos",
-  "linux",
-  "electron",
-  "tauri",
-];
-const KINDS: DesktopKind[] = [
-  "productivity",
-  "media",
-  "developer",
-  "utility",
-  "other",
-];
 
 export async function GET() {
   const plans = await listPlans();
@@ -70,11 +56,11 @@ export async function POST(req: Request) {
     if (form) return redirectTo(req, "/plans", "Name the desktop app.");
     return Response.json({ error: "Name the desktop app." }, { status: 400 });
   }
-  if (!platform || !PLATFORMS.includes(platform)) {
+  if (!isPlatform(platform)) {
     if (form) return redirectTo(req, "/plans", "Pick a platform.");
     return Response.json({ error: "Pick a platform." }, { status: 400 });
   }
-  if (!kind || !KINDS.includes(kind)) {
+  if (!isKind(kind)) {
     if (form) return redirectTo(req, "/plans", "Pick a product kind.");
     return Response.json({ error: "Pick a product kind." }, { status: 400 });
   }
@@ -86,6 +72,6 @@ export async function POST(req: Request) {
     features,
   });
   await savePlan(plan);
-  if (form) return redirectTo(req, `/plans/${plan.id}`);
+  if (form) return redirectTo(req, `/plans/view?id=${plan.id}`);
   return Response.json(plan);
 }

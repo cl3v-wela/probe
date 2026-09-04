@@ -9,9 +9,12 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".next-tauri/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Rust shell and the generated crawler bundle.
+    "src-tauri/**",
   ]),
 ]);
 

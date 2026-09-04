@@ -1,6 +1,10 @@
+"use client";
+
 import Link from "next/link";
 import type { Audit, Finding, Severity } from "@/lib/audit/types";
+import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
+import { ExportMarkdownButton } from "./export-markdown-button";
 
 const SEVERITY_STYLES: Record<Severity, string> = {
   critical: "bg-red-100 text-red-800 border-red-200",
@@ -14,7 +18,6 @@ export function AuditReport({ audit }: { audit: Audit }) {
   if (audit.status === "queued" || audit.status === "running") {
     return (
       <div className="max-w-xl py-6">
-        <meta httpEquiv="refresh" content="2" />
         <p className="text-xs font-medium tracking-[0.22em] text-[var(--seal)] uppercase">
           Live inspection
         </p>
@@ -28,7 +31,7 @@ export function AuditReport({ audit }: { audit: Audit }) {
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
             Chromium is moving through the product the way a tired QA hire
             would on a Friday: load, listen, click, screenshot, then write it
-            down. This page refreshes every two seconds.
+            down. This page updates every two seconds.
           </p>
         </div>
       </div>
@@ -90,12 +93,9 @@ export function AuditReport({ audit }: { audit: Audit }) {
               {counts.critical} critical · {counts.high} high · {counts.medium}{" "}
               medium · {counts.low} low
             </p>
-            <a
-              href={`/api/audits/${audit.id}/markdown`}
-              className="mt-3 inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm hover:bg-muted"
-            >
+            <ExportMarkdownButton kind="audit" id={audit.id} className="mt-3">
               Download markdown report
-            </a>
+            </ExportMarkdownButton>
           </div>
         </div>
       </div>
@@ -145,7 +145,7 @@ export function AuditReport({ audit }: { audit: Audit }) {
               {page.screenshotDesktop ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={`/api/audits/${audit.id}/files/${page.screenshotDesktop}`}
+                  src={backend().screenshotSrc(audit.id, page.screenshotDesktop)}
                   alt={`Desktop screenshot of ${page.url}`}
                   className="h-44 w-full object-cover object-top"
                 />
@@ -166,14 +166,17 @@ export function AuditReport({ audit }: { audit: Audit }) {
                   {page.consoleErrors.length} console errors
                 </p>
                 {page.screenshotMobile ? (
-                  <p className="text-xs">
-                    <a
-                      className="underline"
-                      href={`/api/audits/${audit.id}/files/${page.screenshotMobile}`}
-                    >
+                  <details className="text-xs">
+                    <summary className="cursor-pointer underline">
                       Mobile screenshot
-                    </a>
-                  </p>
+                    </summary>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={backend().screenshotSrc(audit.id, page.screenshotMobile)}
+                      alt={`Mobile screenshot of ${page.url}`}
+                      className="mt-2 w-48 rounded-md border border-[var(--rule)]"
+                    />
+                  </details>
                 ) : null}
               </div>
             </article>

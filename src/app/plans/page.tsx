@@ -1,14 +1,7 @@
 import { AppHeader } from "@/components/app-header";
 import { DesktopPlanForm } from "@/components/desktop-plan-form";
 
-export const dynamic = "force-dynamic";
-
-export default async function PlansPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>;
-}) {
-  const { error } = await searchParams;
+export default function PlansPage() {
   return (
     <div className="flex min-h-full flex-col">
       <AppHeader />
@@ -28,7 +21,7 @@ export default async function PlansPage({
           by hand, then keep the cases that caught something.
         </p>
         <div className="mt-10 rounded-xl border border-[var(--rule)] bg-card p-5 shadow-sm sm:p-7">
-          <DesktopPlanForm error={error} />
+          <DesktopPlanForm />
         </div>
       </main>
     </div>

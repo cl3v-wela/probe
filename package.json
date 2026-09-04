@@ -6,10 +6,19 @@
     "dev": "next dev --port 43147 --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start --port 43147 --hostname 0.0.0.0",
-    "lint": "eslint"
+    "lint": "eslint",
+    "crawler:build": "node scripts/build-crawler.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri:before-dev": "npm run crawler:build && next dev --port 43148",
+    "tauri:before-build": "npm run crawler:build && next build"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/plugin-dialog": "^2.7.3",
+    "@tauri-apps/plugin-fs": "^2.5.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.38.0",
@@ -23,9 +32,11 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@tauri-apps/cli": "^2.11.4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",

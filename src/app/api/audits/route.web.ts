@@ -82,6 +82,6 @@ export async function POST(req: Request) {
 
   void runAudit(audit.id);
 
-  if (form) return redirectTo(req, `/audits/${audit.id}`);
+  if (form) return redirectTo(req, `/audits?id=${audit.id}`);
   return Response.json(audit);
 }

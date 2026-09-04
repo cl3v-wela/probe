@@ -1,8 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DesktopPlan } from "./types";
+import { dataRoot } from "../data-dir";
 
-const ROOT = path.join(process.cwd(), ".data", "plans");
+const ROOT = path.join(dataRoot(), "plans");
 
 function planFile(id: string) {
   return path.join(ROOT, `${id}.json`);

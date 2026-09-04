@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Probe",
+  "version": "0.1.0",
+  "identifier": "dev.probe.desktop",
+  "build": {
+    "beforeDevCommand": "npm run tauri:before-dev",
+    "beforeBuildCommand": "npm run tauri:before-build",
+    "devUrl": "http://127.0.0.1:43148",
+    "frontendDist": "../out"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Probe",
+        "width": 1240,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/audits/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": ["crawler/"]
+  }
+}
