@@ -81,7 +81,9 @@ function AuditTable({ audits }: { audits: AuditSummary[] }) {
                   ? "Waiting"
                   : audit.status === "queued" || audit.status === "running"
                     ? "Running"
-                    : "Failed"}
+                    : audit.status === "stopped"
+                      ? "Stopped"
+                      : "Failed"}
             </td>
             <td>{audit.status === "completed" ? audit.score : "—"}</td>
             <td>{audit.status === "completed" ? audit.findingCount : "—"}</td>

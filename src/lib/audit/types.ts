@@ -14,7 +14,8 @@ export type AuditStatus =
   | "running"
   | "waiting"
   | "completed"
-  | "failed";
+  | "failed"
+  | "stopped";
 
 export type ReleaseCall = "block" | "caution" | "ship";
 
@@ -44,6 +45,17 @@ export type PageResult = {
   networkFailures: { url: string; status: number; method: string }[];
 };
 
+export type CriterionResult = "pass" | "fail" | "skipped" | "pending" | "running";
+
+export type AcceptanceCriterion = {
+  id: string;
+  step: string;
+  expected: string;
+  result: CriterionResult;
+  detail?: string;
+  pageUrl?: string;
+};
+
 export type GeneratedTest = {
   id: string;
   title: string;
@@ -60,6 +72,7 @@ export type Audit = {
   label: string;
   status: AuditStatus;
   progress: string;
+  currentUrl?: string;
   error?: string;
   maxPages: number;
   interact: boolean;
@@ -70,6 +83,8 @@ export type Audit = {
   score?: number;
   releaseCall?: ReleaseCall;
   summary?: string;
+  /** Scripted steps treated as the release gate. */
+  criteria?: AcceptanceCriterion[];
   findings: Finding[];
   pages: PageResult[];
   tests: GeneratedTest[];

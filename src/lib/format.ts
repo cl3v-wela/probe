@@ -7,6 +7,30 @@ export function formatDate(iso: string) {
   }).format(new Date(iso));
 }
 
+export function formatReportDate(iso: string) {
+  return new Intl.DateTimeFormat("en", {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+export function formatDuration(ms?: number) {
+  if (ms == null || !Number.isFinite(ms)) return "—";
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+}
+
+export function fileSlug(value: string) {
+  return value.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "") || "report";
+}
+
 export function severityLabel(severity: string) {
   return severity;
 }

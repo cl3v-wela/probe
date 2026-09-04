@@ -34,7 +34,7 @@ function Form({ initialError }: { initialError?: string }) {
   const [url, setUrl] = useState("");
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState("");
-  const [headed, setHeaded] = useState(false);
+  const [headed, setHeaded] = useState(true);
   const [error, setError] = useState<string | undefined>(initialError);
   const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
 
@@ -78,7 +78,7 @@ function Form({ initialError }: { initialError?: string }) {
         maxPages: 4,
         interact: true,
         script: source === "url" ? script : undefined,
-        headed: source === "url" ? headed : false,
+        headed: source === "url" ? headed || Boolean(script.trim()) : false,
       });
       router.push(`/audits?id=${audit.id}`);
     } catch (caught) {
@@ -141,7 +141,7 @@ function Form({ initialError }: { initialError?: string }) {
           onChange={(event) => setHeaded(event.target.checked)}
           className="size-3.5 accent-[var(--seal)]"
         />
-        Visible browser for sign-in / OTP
+        Show the browser while Probe runs
       </label>
       <div className="mt-1.5 flex items-center justify-between gap-2">
         <label htmlFor="audit-goal" className="text-[12px] text-muted-foreground">
@@ -173,7 +173,8 @@ function Form({ initialError }: { initialError?: string }) {
         </button>
       </div>
       <label htmlFor="audit-script" className="mt-1.5 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, wait, pause
+        Steps — one per line: goto, go to, click, fill, wait, pause. Probe
+        inspects only the page you finish on.
       </label>
       <textarea
         id="audit-script"

@@ -99,7 +99,7 @@ export function Sidebar() {
                 title={audit.label}
                 mark={row.mark}
                 meta={row.meta}
-                tone={row.tone}
+                rail={row.rail}
               />
             );
           })}
@@ -157,61 +157,41 @@ function Group({
 
 function inspectionRow(audit: AuditSummary) {
   if (audit.status === "completed") {
-    const tone =
+    const rail =
       audit.releaseCall === "ship"
         ? "ship"
         : audit.releaseCall === "caution"
           ? "caution"
-          : audit.releaseCall === "block"
-            ? "block"
-            : "done";
+          : "block";
     return {
       mark: String(audit.score ?? "—"),
       meta: formatDate(audit.createdAt),
-      tone,
+      rail,
     };
   }
-  if (audit.status === "failed") {
+  if (audit.status === "failed" || audit.status === "stopped") {
     return {
-      mark: "Failed",
+      mark: audit.status === "stopped" ? "Stopped" : "Failed",
       meta: formatDate(audit.createdAt),
-      tone: "fail" as const,
+      rail: "fail" as const,
     };
   }
   if (audit.status === "waiting") {
-    return { mark: "…", meta: "Waiting", tone: "live" as const };
+    return { mark: "…", meta: "Waiting", rail: "live" as const };
   }
-  return { mark: "…", meta: "Running", tone: "live" as const };
+  return { mark: "…", meta: "Running", rail: "live" as const };
 }
 
-const TONE = {
-  done: {
-    rail: "border-l-transparent",
-    mark: "text-sidebar-foreground/55",
-  },
-  live: {
-    rail: "border-l-[var(--seal)]",
-    mark: "text-[var(--seal)]",
-  },
-  fail: {
-    rail: "border-l-red-400",
-    mark: "text-red-400",
-  },
-  block: {
-    rail: "border-l-red-400",
-    mark: "text-red-400",
-  },
-  caution: {
-    rail: "border-l-amber-400",
-    mark: "text-amber-400",
-  },
-  ship: {
-    rail: "border-l-emerald-500",
-    mark: "text-emerald-500",
-  },
+const RAIL = {
+  done: "border-l-transparent",
+  live: "border-l-[var(--seal)]",
+  fail: "border-l-red-400",
+  block: "border-l-red-400",
+  caution: "border-l-amber-400",
+  ship: "border-l-emerald-500",
 } as const;
 
-type Tone = keyof typeof TONE;
+type Rail = keyof typeof RAIL;
 
 function RecentLink({
   href,
@@ -219,16 +199,15 @@ function RecentLink({
   title,
   mark,
   meta,
-  tone = "done",
+  rail = "done",
 }: {
   href: string;
   active: boolean;
   title: string;
   mark: string;
   meta: string;
-  tone?: Tone;
+  rail?: Rail;
 }) {
-  const color = TONE[tone];
   return (
     <li>
       <Link
@@ -236,16 +215,11 @@ function RecentLink({
         aria-current={active ? "page" : undefined}
         className={cn(
           "grid grid-cols-[minmax(0,1fr)_2.75rem] items-baseline gap-x-2 border-l-2 py-1 pr-2 pl-1.5 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent",
-          color.rail,
+          RAIL[rail],
         )}
       >
         <span className="truncate text-[13px] leading-4">{title}</span>
-        <span
-          className={cn(
-            "text-right text-[11px] leading-4 tabular-nums",
-            color.mark,
-          )}
-        >
+        <span className="text-right text-[11px] leading-4 tabular-nums text-sidebar-foreground/55">
           {mark}
         </span>
         <span className="col-span-2 truncate text-[11px] leading-4 text-sidebar-foreground/50">

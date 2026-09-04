@@ -46,6 +46,10 @@ export function createWebBackend(): ProbeBackend {
       postJson<{ ok: boolean }>(`/api/audits/${id}/continue`, {}).then(
         () => undefined,
       ),
+    stopAudit: (id) =>
+      postJson<{ ok: boolean }>(`/api/audits/${id}/stop`, {}).then(
+        () => undefined,
+      ),
     rerunAudit: (id) => postJson<Audit>(`/api/audits/${id}/rerun`, {}),
     draftSteps: (input: DraftStepsInput) =>
       postJson<{ script: string }>("/api/ai/draft-steps", input).then(
@@ -60,11 +64,9 @@ export function createWebBackend(): ProbeBackend {
       postJson<DesktopPlan>("/api/plans", input),
     screenshotSrc: (auditId, filename) =>
       `/api/audits/${auditId}/files/${filename}`,
-    async exportMarkdown(kind, id) {
-      // The route answers with Content-Disposition: attachment; a synthetic
-      // anchor click downloads it without leaving the page.
+    async exportReport(kind, id, format) {
       const anchor = document.createElement("a");
-      anchor.href = `/api/${kind}s/${id}/markdown`;
+      anchor.href = `/api/${kind}s/${id}/markdown?format=${format}`;
       anchor.download = "";
       anchor.rel = "noopener";
       document.body.append(anchor);

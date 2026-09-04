@@ -104,6 +104,18 @@ pub fn request_continue(data_dir: &Path, id: &str) -> Result<(), String> {
     fs::write(dir.join("continue"), "1").map_err(|e| e.to_string())
 }
 
+pub fn request_stop(data_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_safe_id(id) {
+        return Err("Invalid audit id".into());
+    }
+    let dir = audits_dir(data_dir).join(id);
+    if !dir.join("audit.json").is_file() {
+        return Err("Audit not found".into());
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("stop"), "1").map_err(|e| e.to_string())
+}
+
 pub fn save_plan(data_dir: &Path, plan: &Value) -> Result<(), String> {
     let id = plan
         .get("id")

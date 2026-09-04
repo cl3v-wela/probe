@@ -1,4 +1,5 @@
 import type { Audit, AuditStatus, ReleaseCall } from "@/lib/audit/types";
+import type { ExportFormat } from "@/lib/export/formats";
 import type {
   CreatePlanInput,
   DesktopKind,
@@ -55,6 +56,7 @@ export interface ProbeBackend {
   getAudit(id: string): Promise<Audit | null>;
   startAudit(input: StartAuditInput): Promise<Audit>;
   continueAudit(id: string): Promise<void>;
+  stopAudit(id: string): Promise<void>;
   rerunAudit(id: string): Promise<Audit>;
   draftSteps(input: DraftStepsInput): Promise<string>;
   listPlans(): Promise<PlanSummary[]>;
@@ -62,8 +64,12 @@ export interface ProbeBackend {
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;
   /** A URL the webview can load for a stored screenshot. */
   screenshotSrc(auditId: string, filename: string): string;
-  /** Hands the markdown report to the user (download or save dialog). */
-  exportMarkdown(kind: "audit" | "plan", id: string): Promise<void>;
+  /** Hands a report file to the user (download or save dialog). */
+  exportReport(
+    kind: "audit" | "plan",
+    id: string,
+    format: ExportFormat,
+  ): Promise<void>;
   /** Where the Harbor demo product is being served. */
   demoUrl(): Promise<string>;
 }

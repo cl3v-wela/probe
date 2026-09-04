@@ -11,7 +11,7 @@ import { AuditReport } from "./audit-report";
 import { ExportMarkdownButton } from "./export-markdown-button";
 import { EmptyPane, Screen } from "./shell/screen";
 
-const POLL_MS = 2000;
+const POLL_MS = 800;
 
 type State =
   | { phase: "loading" }
@@ -89,16 +89,25 @@ function AuditLoader({ id }: { id: string }) {
         ? `${audit.score}/100 · ${releaseCopy(audit.releaseCall)} · ${formatDate(audit.createdAt)}`
         : audit.status === "failed"
           ? "Failed"
-          : audit.progress;
+          : audit.status === "stopped"
+            ? "Stopped"
+            : audit.progress;
+
+    const live =
+      audit.status === "queued" ||
+      audit.status === "running" ||
+      audit.status === "waiting";
 
     return (
       <Screen
         title={audit.label}
         description={meta}
         actions={
-          audit.status === "waiting" ? (
-            <ContinueButton id={audit.id} />
-          ) : audit.status === "completed" || audit.status === "failed" ? (
+          live ? (
+            <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
+          ) : audit.status === "completed" ||
+            audit.status === "failed" ||
+            audit.status === "stopped" ? (
             <AuditActions audit={audit} />
           ) : null
         }
@@ -151,7 +160,8 @@ function AuditActions({ audit }: { audit: Audit }) {
       {error ? (
         <span className="max-w-56 truncate text-[12px] text-destructive">{error}</span>
       ) : null}
-      {audit.status === "completed" ? (
+      {audit.status === "completed" ||
+      (audit.status === "stopped" && audit.pages.length > 0) ? (
         <ExportMarkdownButton kind="audit" id={audit.id}>
           Export
         </ExportMarkdownButton>
@@ -161,6 +171,42 @@ function AuditActions({ audit }: { audit: Audit }) {
       </button>
       <button type="button" className="probe-btn-primary" disabled={busy} onClick={() => void runAgain()}>
         {busy ? "Starting…" : "Run again"}
+      </button>
+    </span>
+  );
+}
+
+function LiveActions({ id, waiting }: { id: string; waiting: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      {waiting ? <ContinueButton id={id} /> : null}
+      <StopButton id={id} />
+    </span>
+  );
+}
+
+function StopButton({ id }: { id: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function stop() {
+    setBusy(true);
+    setError(null);
+    try {
+      await backend().stopAudit(id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="flex items-center gap-1.5">
+      {error ? (
+        <span className="max-w-40 truncate text-[12px] text-destructive">{error}</span>
+      ) : null}
+      <button type="button" className="probe-btn" disabled={busy} onClick={() => void stop()}>
+        {busy ? "Stopping…" : "Stop"}
       </button>
     </span>
   );

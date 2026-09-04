@@ -87,6 +87,11 @@ fn continue_audit(state: State<'_, AppState>, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+fn stop_audit(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    store::request_stop(&state.data_dir, &id)
+}
+
+#[tauri::command]
 async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, String> {
     let previous = store::get_audit(&state.data_dir, &id).ok_or("Audit not found")?;
     let url = previous
@@ -191,6 +196,7 @@ pub fn run() {
             save_plan,
             start_audit,
             continue_audit,
+            stop_audit,
             rerun_audit,
             draft_steps,
         ])

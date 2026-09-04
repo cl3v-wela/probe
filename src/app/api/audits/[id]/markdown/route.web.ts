@@ -1,11 +1,12 @@
 import { getAudit } from "@/lib/audit/store";
-import { auditToMarkdown } from "@/lib/audit/markdown";
+import { auditFileName, renderAuditExport } from "@/lib/audit/report";
+import { EXPORT_META, isExportFormat } from "@/lib/export/formats";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
@@ -13,10 +14,13 @@ export async function GET(
   if (!audit) {
     return new Response("Not found", { status: 404 });
   }
-  return new Response(auditToMarkdown(audit), {
+  const formatParam = new URL(req.url).searchParams.get("format");
+  const format = isExportFormat(formatParam) ? formatParam : "markdown";
+  const meta = EXPORT_META[format];
+  return new Response(renderAuditExport(audit, format), {
     headers: {
-      "Content-Type": "text/markdown; charset=utf-8",
-      "Content-Disposition": `attachment; filename="probe-${audit.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.md"`,
+      "Content-Type": meta.mime,
+      "Content-Disposition": `attachment; filename="${auditFileName(audit, format)}"`,
     },
   });
 }

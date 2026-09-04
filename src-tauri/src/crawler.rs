@@ -31,6 +31,14 @@ pub struct DraftStepsInput {
     pub model: Option<String>,
 }
 
+fn headed_run(input: &StartAuditInput) -> bool {
+    input.headed.unwrap_or(false)
+        || input
+            .script
+            .as_deref()
+            .is_some_and(|script| !script.trim().is_empty())
+}
+
 pub const NODE_MISSING: &str = "Node.js was not found. Probe's inspector runs on Node.js 18 or newer: install it from nodejs.org, or set PROBE_NODE to the path of the node executable.";
 
 /// Finds a usable `node`. GUI apps on macOS and Linux often start with a
@@ -108,7 +116,7 @@ pub fn start(
         .arg("--interact")
         .arg(if input.interact.unwrap_or(true) { "1" } else { "0" })
         .arg("--headed")
-        .arg(if input.headed.unwrap_or(false) { "1" } else { "0" })
+        .arg(if headed_run(input) { "1" } else { "0" })
         .current_dir(crawler_dir)
         .env("PROBE_DATA_DIR", data_dir)
         .env("PROBE_BROWSER", "auto")
@@ -125,15 +133,7 @@ pub fn start(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let headed = input.headed.unwrap_or(false)
-            || input
-                .script
-                .as_deref()
-                .is_some_and(|s| {
-                    s.lines()
-                        .any(|line| line.trim().to_ascii_lowercase() == "pause")
-                });
-        if !headed {
+        if !headed_run(input) {
             command.creation_flags(CREATE_NO_WINDOW);
         }
     }

@@ -23,7 +23,7 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
   const now = new Date().toISOString();
   const rawScript = input.script?.trim() || "";
   const steps = rawScript ? parseScript(rawScript) : [];
-  const headed = Boolean(input.headed) || scriptNeedsPause(steps);
+  const headed = Boolean(input.headed) || steps.length > 0 || scriptNeedsPause(steps);
   const audit: Audit = {
     id,
     createdAt: now,
@@ -36,6 +36,7 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
     interact: input.interact ?? true,
     script: rawScript ? redactScript(rawScript) : undefined,
     headed,
+    criteria: [],
     findings: [],
     pages: [],
     tests: [],
@@ -72,6 +73,40 @@ export async function clearRawSteps(id: string): Promise<void> {
   await unlink(rawStepsFile(id)).catch(() => undefined);
 }
 
+export class AuditStopped extends Error {
+  constructor() {
+    super("Stopped");
+    this.name = "AuditStopped";
+  }
+}
+
+export async function requestStop(id: string): Promise<void> {
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Audit not found");
+  if (
+    audit.status !== "queued" &&
+    audit.status !== "running" &&
+    audit.status !== "waiting"
+  ) {
+    throw new Error("This inspection is not running.");
+  }
+  await mkdir(auditDir(id), { recursive: true });
+  await writeFile(stopFile(id), "1", "utf8");
+}
+
+export async function isStopped(id: string): Promise<boolean> {
+  try {
+    await readFile(stopFile(id));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function throwIfStopped(id: string): Promise<void> {
+  if (await isStopped(id)) throw new AuditStopped();
+}
+
 export async function requestContinue(id: string): Promise<void> {
   const audit = await getAudit(id);
   if (!audit) throw new Error("Audit not found");
@@ -97,6 +132,10 @@ function rawStepsFile(id: string) {
 
 function continueFile(id: string) {
   return path.join(auditDir(id), "continue");
+}
+
+function stopFile(id: string) {
+  return path.join(auditDir(id), "stop");
 }
 
 export async function saveAudit(audit: Audit): Promise<void> {

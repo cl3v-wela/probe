@@ -54,11 +54,11 @@ export function parseScript(source: string): ScriptStep[] {
       }
       continue;
     }
-    const { token, rest: value } = takeToken(rest);
-    if (!value) {
+    const field = takeFieldAndValue(rest);
+    if (!field) {
       throw new Error(`${where}: fill needs a field and a value.`);
     }
-    steps.push({ kind: "fill", target: token, value });
+    steps.push({ kind: "fill", target: field.target, value: field.value });
   }
   return steps;
 }
@@ -70,16 +70,81 @@ export function redactScript(source: string): string {
       const trimmed = line.trim();
       const match = trimmed.match(/^fill\s+([\s\S]+)$/i);
       if (!match) return line;
-      const { token, rest } = takeToken(match[1]);
-      if (!SECRET_FIELD.test(token) || !rest) return line;
+      const field = takeFieldAndValue(match[1]);
+      if (!field || !SECRET_FIELD.test(field.target)) return line;
       const indent = line.match(/^\s*/)?.[0] ?? "";
-      return `${indent}fill ${quoteIfNeeded(token)} [redacted]`;
+      return `${indent}fill ${quoteIfNeeded(field.target)} [redacted]`;
     })
     .join("\n");
 }
 
 export function scriptNeedsPause(steps: ScriptStep[]) {
   return steps.some((step) => step.kind === "pause");
+}
+
+export function describeStep(step: ScriptStep) {
+  if (step.kind === "pause") return "pause — finish sign-in / OTP";
+  if (step.kind === "goto") return `goto ${step.target}`;
+  if (step.kind === "click") return `click ${step.target}`;
+  if (step.kind === "fill") {
+    return SECRET_FIELD.test(step.target)
+      ? `fill ${step.target} [redacted]`
+      : `fill ${step.target}`;
+  }
+  if (step.ms !== undefined) return `wait ${step.ms}ms`;
+  return `wait “${step.text}”`;
+}
+
+export function expectedFor(step: ScriptStep) {
+  if (step.kind === "pause") {
+    return "Sign-in or OTP can be finished in the open browser.";
+  }
+  if (step.kind === "goto") {
+    return `The browser reaches ${step.target}.`;
+  }
+  if (step.kind === "click") {
+    return `“${step.target}” is available and can be activated.`;
+  }
+  if (step.kind === "fill") {
+    return `“${step.target}” accepts the value.`;
+  }
+  if (step.ms !== undefined) {
+    return `The page waits ${step.ms}ms without an error.`;
+  }
+  return `“${step.text}” is visible.`;
+}
+
+/** `fill Churn Status healthy` → field “Churn Status”, value “healthy”. */
+export function takeFieldAndValue(
+  input: string,
+): { target: string; value: string } | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('"')) {
+    const { token, rest } = takeToken(trimmed);
+    if (!rest) return null;
+    return { target: token, value: unquote(rest) };
+  }
+  const quotedValue = trimmed.match(/^([\s\S]+)\s+("[^"]+")$/);
+  if (quotedValue) {
+    return { target: quotedValue[1].trim(), value: unquote(quotedValue[2]) };
+  }
+  const space = trimmed.search(/\s/);
+  if (space === -1) return null;
+  const last = trimmed.search(/\s\S+$/);
+  if (last === -1) return null;
+  return {
+    target: trimmed.slice(0, last).trim(),
+    value: trimmed.slice(last).trim(),
+  };
+}
+
+function unquote(value: string) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
 }
 
 /** Click/wait targets keep every word (`click Sign In`). */

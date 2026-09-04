@@ -1,11 +1,12 @@
+import { EXPORT_META, isExportFormat } from "@/lib/export/formats";
+import { planFileName, renderPlanExport } from "@/lib/plans/report";
 import { getPlan } from "@/lib/plans/store";
-import { planToMarkdown } from "@/lib/plans/markdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
@@ -13,10 +14,13 @@ export async function GET(
   if (!plan) {
     return new Response("Not found", { status: 404 });
   }
-  return new Response(planToMarkdown(plan), {
+  const formatParam = new URL(req.url).searchParams.get("format");
+  const format = isExportFormat(formatParam) ? formatParam : "markdown";
+  const meta = EXPORT_META[format];
+  return new Response(renderPlanExport(plan, format), {
     headers: {
-      "Content-Type": "text/markdown; charset=utf-8",
-      "Content-Disposition": `attachment; filename="probe-${plan.appName.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.md"`,
+      "Content-Type": meta.mime,
+      "Content-Disposition": `attachment; filename="${planFileName(plan, format)}"`,
     },
   });
 }

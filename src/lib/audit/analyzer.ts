@@ -1,4 +1,5 @@
 import type {
+  AcceptanceCriterion,
   Audit,
   Finding,
   GeneratedTest,
@@ -22,8 +23,13 @@ export function analyzeAudit(audit: Audit): Pick<
     (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity],
   );
   const counts = countBySeverity(findings);
-  const score = scoreFrom(counts, audit.pages);
-  const releaseCall = callFrom(counts, score);
+  const criteria = audit.criteria ?? [];
+  const score = criteria.length
+    ? scoreFromCriteria(criteria)
+    : scoreFrom(counts, audit.pages);
+  const releaseCall = criteria.length
+    ? callFromCriteria(criteria, counts)
+    : callFrom(counts, score);
   const summary = writeSummary(audit, findings, counts, score, releaseCall);
   const tests = buildTests(audit, findings);
   return { score, releaseCall, summary, tests, findings };
@@ -62,6 +68,25 @@ function callFrom(
   return "ship";
 }
 
+function scoreFromCriteria(criteria: AcceptanceCriterion[]) {
+  const counted = criteria.filter(
+    (item) => item.result !== "pending" && item.result !== "running",
+  );
+  const passed = counted.filter((item) => item.result === "pass").length;
+  return Math.round((passed / Math.max(counted.length, 1)) * 100);
+}
+
+function callFromCriteria(
+  criteria: AcceptanceCriterion[],
+  counts: ReturnType<typeof countBySeverity>,
+): ReleaseCall {
+  if (criteria.some((item) => item.result === "fail" || item.result === "skipped")) {
+    return "block";
+  }
+  if (counts.critical > 0 || counts.high > 0) return "caution";
+  return "ship";
+}
+
 function writeSummary(
   audit: Audit,
   findings: Finding[],
@@ -78,29 +103,42 @@ function writeSummary(
   const thrown = findings.find((f) => /uncaught exception/i.test(f.title));
   const functional = findings.find((f) => f.category === "functional");
 
-  const headline =
-    releaseCall === "block"
+  const criteria = audit.criteria ?? [];
+  const passed = criteria.filter((item) => item.result === "pass").length;
+  const failedStep = criteria.find((item) => item.result === "fail");
+
+  const headline = criteria.length
+    ? failedStep
+      ? `${passed}/${criteria.length} steps passed. ${host} is not ready to ship.`
+      : releaseCall === "caution"
+        ? `${passed}/${criteria.length} steps passed. ${host} works, with findings on the page.`
+        : `${passed}/${criteria.length} steps passed. ${host} meets the script.`
+    : releaseCall === "block"
       ? `${host} is not ready to ship.`
       : releaseCall === "caution"
         ? `${host} can be used, but it should not go to customers as-is.`
         : `${host} looks solid for a first release, with only polish left.`;
 
-  const inventory = `Probe crawled ${pageCount} page${pageCount === 1 ? "" : "s"} in ${duration} and scored the product ${score}/100. Findings: ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`;
+  const inventory = criteria.length
+    ? `Acceptance: ${passed} passed, ${criteria.length - passed} missed. Findings: ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low. ${pageCount} page${pageCount === 1 ? "" : "s"} in ${duration}.`
+    : `Probe crawled ${pageCount} page${pageCount === 1 ? "" : "s"} in ${duration} and scored the product ${score}/100. Findings: ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`;
 
-  const urgent = thrown
-    ? `A runtime exception is reaching the UI: ${thrown.title} That is a user-facing failure, not a log line.`
-    : functional
-      ? `The most important functional gap is: ${functional.title} ${functional.description}`
-      : top
-        ? `Start with: ${top.title} ${top.description}`
-        : "No defects were recorded. Re-run after you add auth, payments, or a second viewport.";
+  const urgent = failedStep
+    ? `Failed step: ${failedStep.step}. ${failedStep.detail || failedStep.expected}`
+    : thrown
+      ? `A runtime exception is still on the page (${thrown.title}). It did not stop the steps.`
+      : functional
+        ? `The most important functional gap is: ${functional.title} ${functional.description}`
+        : top
+          ? `Finding: ${top.title}`
+          : "No defects were recorded.";
 
   const next =
-    releaseCall === "block"
-      ? "Fix the critical and high items, then run Probe again. Treat this report as a release gate, not a suggestion list."
+    failedStep
+      ? "Fix the failed step, then run Probe again. Findings are listed separately."
       : releaseCall === "caution"
-        ? "Triage the high findings before the next release cut. Convert the generated tests below into regression coverage so they cannot return unnoticed."
-        : "Keep this audit as a baseline. Re-run it on every build that touches UI, routing, or forms.";
+        ? "The script passed. Triage findings before a customer release."
+        : "Keep this script as the acceptance gate. Re-run it on every build that touches this flow.";
 
   return `${headline}\n\n${inventory}\n\n${urgent}\n\n${next}`;
 }

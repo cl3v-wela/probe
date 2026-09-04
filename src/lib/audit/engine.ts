@@ -2,15 +2,24 @@ import { chromium, type Browser, type Page } from "playwright";
 import { analyzeAudit, findingFromDom } from "./analyzer";
 import { collectDomIssues } from "./dom-scan";
 import { probeForms, probeSave } from "./probes";
-import { parseScript, runScript, scriptNeedsPause } from "./script";
 import {
+  describeStep,
+  expectedFor,
+  parseScript,
+  runScript,
+  scriptNeedsPause,
+} from "./script";
+import type { StepOutcome } from "./script";
+import {
+  AuditStopped,
   consumeContinue,
   getAudit,
   readRawSteps,
   saveAudit,
   screenshotPath,
+  throwIfStopped,
 } from "./store";
-import type { Audit, Finding, PageResult } from "./types";
+import type { AcceptanceCriterion, Audit, Finding, PageResult } from "./types";
 
 const PAGE_TIMEOUT_MS = 20_000;
 const PAUSE_TIMEOUT_MS = 15 * 60 * 1000;
@@ -30,11 +39,13 @@ export async function runAudit(id: string): Promise<Audit> {
 
   const rawScript = await readRawSteps(id);
   const steps = rawScript ? parseScript(rawScript) : [];
-  const headed = Boolean(existing.headed) || scriptNeedsPause(steps);
+  const headed = Boolean(existing.headed) || steps.length > 0 || scriptNeedsPause(steps);
 
   let browser: Browser | undefined;
   try {
+    await throwIfStopped(id);
     browser = await launchBrowser(headed);
+    await throwIfStopped(id);
     const startUrl = new URL(existing.targetUrl);
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -44,6 +55,7 @@ export async function runAudit(id: string): Promise<Audit> {
     const runtime = attachRuntime(page);
 
     existing.progress = `Opening ${shortPath(startUrl.href)}`;
+    existing.currentUrl = startUrl.href;
     await saveAudit(existing);
     try {
       await page.goto(startUrl.href, {
@@ -56,32 +68,49 @@ export async function runAudit(id: string): Promise<Audit> {
         error instanceof Error ? error.message : String(error),
       );
     }
+    existing.currentUrl = page.url() || startUrl.href;
+    await saveAudit(existing);
 
     if (steps.length > 0) {
-      await runScript(
+      existing.criteria = steps.map((step, index) => ({
+        id: `step-${index}`,
+        step: describeStep(step),
+        expected: expectedFor(step),
+        result: "pending",
+      }));
+      await saveAudit(existing);
+      const outcomes = await runScript(
         page,
         steps,
         startUrl,
-        async (label) => {
+        async (label, url, next) => {
+          await throwIfStopped(id);
           existing.status = "running";
           existing.progress = `Step ${label}`;
+          existing.currentUrl = url;
+          existing.criteria = criteriaFrom(next);
           await saveAudit(existing);
         },
-        () => waitForContinue(existing),
+        () => waitForContinue(existing, page),
       );
+      existing.criteria = criteriaFrom(outcomes);
     }
 
+    const scripted = steps.length > 0;
     const queue = [page.url() || startUrl.href];
-    if (!queue.includes(startUrl.href)) queue.push(startUrl.href);
+    if (!scripted && !queue.includes(startUrl.href)) queue.push(startUrl.href);
     const visited = new Set<string>();
+    const pageBudget = scripted ? 1 : existing.maxPages;
 
-    while (queue.length > 0 && existing.pages.length < existing.maxPages) {
+    while (queue.length > 0 && existing.pages.length < pageBudget) {
+      await throwIfStopped(id);
       const href = queue.shift();
       if (!href || visited.has(href)) continue;
       visited.add(href);
 
       existing.status = "running";
       existing.progress = `Inspecting ${shortPath(href)}`;
+      existing.currentUrl = href;
       await saveAudit(existing);
 
       const { result: pageResult, links } = await inspectPage(
@@ -90,6 +119,7 @@ export async function runAudit(id: string): Promise<Audit> {
         href,
         startUrl,
         runtime,
+        !scripted && existing.interact,
       );
       existing.pages.push(pageResult);
 
@@ -105,8 +135,10 @@ export async function runAudit(id: string): Promise<Audit> {
         );
       }
 
-      for (const link of links) {
-        if (!visited.has(link) && !queue.includes(link)) queue.push(link);
+      if (!scripted) {
+        for (const link of links) {
+          if (!visited.has(link) && !queue.includes(link)) queue.push(link);
+        }
       }
       await saveAudit(existing);
     }
@@ -121,6 +153,18 @@ export async function runAudit(id: string): Promise<Audit> {
     await saveAudit(existing);
     return existing;
   } catch (error) {
+    existing.durationMs = Date.now() - started;
+    if (error instanceof AuditStopped) {
+      if (existing.pages.length > 0 || existing.findings.length > 0) {
+        existing.findings = dedupeFindings(existing.findings);
+        Object.assign(existing, analyzeAudit(existing));
+      }
+      existing.status = "stopped";
+      existing.progress = "Stopped";
+      existing.error = undefined;
+      await saveAudit(existing);
+      return existing;
+    }
     const last = existing.progress;
     existing.status = "failed";
     existing.progress = "Failed";
@@ -129,7 +173,6 @@ export async function runAudit(id: string): Promise<Audit> {
       last && last !== "Failed" && last !== "Writing report"
         ? `${last}\n${message}`
         : message;
-    existing.durationMs = Date.now() - started;
     await saveAudit(existing);
     return existing;
   } finally {
@@ -137,22 +180,41 @@ export async function runAudit(id: string): Promise<Audit> {
   }
 }
 
-async function waitForContinue(audit: Audit) {
+async function waitForContinue(audit: Audit, page: Page) {
   audit.status = "waiting";
   audit.progress =
     "Waiting — finish password / OTP in the browser window, then press Continue in Probe.";
+  audit.currentUrl = page.url();
   await saveAudit(audit);
   const deadline = Date.now() + PAUSE_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    await throwIfStopped(audit.id);
+    const url = page.url();
+    if (url && url !== audit.currentUrl) {
+      audit.currentUrl = url;
+      await saveAudit(audit);
+    }
     if (await consumeContinue(audit.id)) {
       audit.status = "running";
       audit.progress = "Continuing after sign-in";
+      audit.currentUrl = page.url();
       await saveAudit(audit);
       return;
     }
     await delay(500);
   }
   throw new Error("Timed out waiting for Continue after sign-in / OTP.");
+}
+
+function criteriaFrom(outcomes: StepOutcome[]): AcceptanceCriterion[] {
+  return outcomes.map((outcome, index) => ({
+    id: `step-${index}`,
+    step: outcome.step,
+    expected: outcome.expected,
+    result: outcome.result,
+    detail: outcome.detail,
+    pageUrl: outcome.pageUrl,
+  }));
 }
 
 /**
@@ -164,7 +226,7 @@ async function waitForContinue(audit: Audit) {
  */
 async function launchBrowser(headed: boolean): Promise<Browser> {
   const args = ["--no-sandbox", "--disable-dev-shm-usage"];
-  const launch = { headless: !headed, args };
+  const launch = { headless: !headed, args, slowMo: headed ? 80 : 0 };
   const explicit = process.env.PROBE_BROWSER_PATH;
   if (explicit) {
     return chromium.launch({ ...launch, executablePath: explicit });
@@ -232,6 +294,7 @@ async function inspectPage(
   href: string,
   origin: URL,
   runtime: Runtime,
+  interact: boolean,
 ): Promise<{ result: PageResult; links: string[] }> {
   const loadStarted = Date.now();
   let status: number | null = null;
@@ -262,9 +325,7 @@ async function inspectPage(
         id: crypto.randomUUID(),
         severity: "critical",
         category: "crash",
-        title: idle
-          ? "Uncaught exception on the page"
-          : "Uncaught exception during an action",
+        title: "Uncaught exception on the page",
         description: `The page threw: ${message}`,
         pageUrl: href,
         evidence: message,
@@ -343,11 +404,15 @@ async function inspectPage(
     // DOM scan can fail on crashed pages; the crash finding is enough.
   }
 
-  if (audit.interact) {
+  if (interact) {
     await probeForms(page, audit, href);
     await probeSave(page, audit, href);
     flushRuntime(false);
   }
+
+  runtime.pageErrors.length = 0;
+  runtime.consoleErrors.length = 0;
+  runtime.networkFailures.length = 0;
 
   const index = audit.pages.length;
   const desktopName = `desktop-${index}.png`;
@@ -455,11 +520,35 @@ function uniqueBy<T>(values: T[], key: (value: T) => string) {
 }
 
 function dedupeFindings(findings: Finding[]) {
-  return uniqueBy(
-    findings,
-    (finding) =>
-      `${finding.title}|${finding.selector ?? ""}|${finding.evidence ?? ""}|${finding.category}`,
-  );
+  const groups = new Map<string, Finding>();
+  for (const finding of findings) {
+    const page = canonicalPage(finding.pageUrl);
+    const key = `${finding.title}|${finding.category}|${page}`;
+    const seen = groups.get(key);
+    if (!seen) {
+      groups.set(key, { ...finding, pageUrl: page });
+      continue;
+    }
+    const extra = [finding.selector, finding.evidence]
+      .filter((part) => part && !seen.evidence?.includes(part))
+      .join(" ");
+    if (extra) {
+      const lines = (seen.evidence ? `${seen.evidence}\n${extra}` : extra).split("\n");
+      seen.evidence =
+        lines.length > 6 ? `${lines.slice(0, 5).join("\n")}\n…` : lines.join("\n");
+    }
+  }
+  return [...groups.values()];
+}
+
+function canonicalPage(href: string) {
+  try {
+    const url = new URL(href);
+    url.hash = "";
+    return url.href;
+  } catch {
+    return href;
+  }
 }
 
 function isNoise(text: string) {
