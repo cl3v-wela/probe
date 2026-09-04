@@ -54,7 +54,7 @@ function Form({ initialError }: { initialError?: string }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="app-name" className="text-[12px] text-muted-foreground">
-          App
+          Name
         </label>
         <input
           id="app-name"

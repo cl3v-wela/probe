@@ -138,6 +138,16 @@ function stopFile(id: string) {
   return path.join(auditDir(id), "stop");
 }
 
+export async function renameAudit(id: string, label: string): Promise<Audit> {
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Inspection not found");
+  const next = label.trim();
+  if (!next) throw new Error("Name the inspection.");
+  audit.label = next;
+  await saveAudit(audit);
+  return audit;
+}
+
 export async function saveAudit(audit: Audit): Promise<void> {
   audit.updatedAt = new Date().toISOString();
   const dir = auditDir(audit.id);

@@ -4,6 +4,7 @@ import type {
   CriterionResult,
   Finding,
 } from "./types";
+import { APP_BYLINE, APP_CREDIT, APP_NAME } from "../app";
 import {
   fileSlug,
   formatDuration,
@@ -140,7 +141,7 @@ export function auditToMarkdown(audit: Audit) {
   lines.push("");
   lines.push("| Role | Name | Date | Signature |");
   lines.push("| --- | --- | --- | --- |");
-  lines.push("| Prepared by | Probe | " + report.executed + " | Automated run |");
+  lines.push(`| Prepared by | ${APP_BYLINE} | ` + report.executed + " | Automated run |");
   lines.push("| Reviewed by |  |  |  |");
   lines.push("| Approved by |  |  |  |");
   lines.push("");
@@ -281,7 +282,7 @@ export function auditToHtml(audit: Audit) {
   </style>
 </head>
 <body>
-  <p class="banner">SOFTWARE TEST REPORT · Probe QA</p>
+  <p class="banner">SOFTWARE TEST REPORT · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</p>
   <h1>${esc(report.title)}</h1>
   <p class="verdict">${esc(report.recommendation)}</p>
   <h2>1. Document control</h2>
@@ -307,7 +308,7 @@ export function auditToHtml(audit: Audit) {
   <table class="signoff">
     <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
     <tbody>
-      <tr><td>Prepared by</td><td>Probe</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
+      <tr><td>Prepared by</td><td>${esc(APP_BYLINE)}</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
       <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
       <tr><td>Approved by</td><td></td><td></td><td></td></tr>
     </tbody>
@@ -356,7 +357,8 @@ function buildReport(audit: Audit) {
       { label: "Target URL", value: audit.targetUrl },
       { label: "Date of execution", value: formatReportDate(audit.createdAt) },
       { label: "Duration", value: formatDuration(audit.durationMs) },
-      { label: "Executed by", value: "Probe" },
+      { label: "Executed by", value: APP_BYLINE },
+      { label: "Tool", value: `${APP_NAME} ${APP_CREDIT}` },
       { label: "Run status", value: statusLabel(audit.status) },
       { label: "Recommendation", value: releaseCopy(audit.releaseCall) },
       {

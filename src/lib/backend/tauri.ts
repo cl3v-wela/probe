@@ -61,6 +61,9 @@ export function createTauriBackend(): ProbeBackend {
     rerunAudit(id) {
       return invoke<Audit>("rerun_audit", { id });
     },
+    renameAudit(id, label) {
+      return invoke<Audit>("rename_audit", { id, label });
+    },
     draftSteps(input: DraftStepsInput) {
       return invoke<string>("draft_steps", { input });
     },
@@ -76,6 +79,9 @@ export function createTauriBackend(): ProbeBackend {
       const plan = generateDesktopPlan(input);
       await invoke("save_plan", { plan });
       return plan;
+    },
+    renamePlan(id, appName) {
+      return invoke<DesktopPlan>("rename_plan", { id, appName });
     },
     screenshotSrc(auditId, filename) {
       if (!auditsDir) return "";

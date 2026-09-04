@@ -8,6 +8,7 @@ import { writeAuditDraft } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
 import { AuditReport } from "./audit-report";
+import { RenameTitle } from "./rename-title";
 import { ExportMarkdownButton } from "./export-markdown-button";
 import { EmptyPane, Screen } from "./shell/screen";
 
@@ -100,7 +101,17 @@ function AuditLoader({ id }: { id: string }) {
 
     return (
       <Screen
-        title={audit.label}
+        title={
+          <RenameTitle
+            value={audit.label}
+            disabled={live}
+            onSave={async (label) => {
+              const next = await backend().renameAudit(audit.id, label);
+              setState({ phase: "ready", audit: next });
+              window.dispatchEvent(new Event("probe-records"));
+            }}
+          />
+        }
         description={meta}
         actions={
           live ? (
@@ -136,7 +147,9 @@ function AuditActions({ audit }: { audit: Audit }) {
 
   function edit() {
     writeAuditDraft({
+      id: audit.id,
       url: audit.targetUrl,
+      name: audit.label,
       script: audit.script ?? "",
       headed: Boolean(audit.headed),
     });

@@ -9,6 +9,16 @@ function planFile(id: string) {
   return path.join(ROOT, `${id}.json`);
 }
 
+export async function renamePlan(id: string, appName: string): Promise<DesktopPlan> {
+  const plan = await getPlan(id);
+  if (!plan) throw new Error("Playbook not found");
+  const next = appName.trim();
+  if (!next) throw new Error("Name the playbook.");
+  plan.appName = next;
+  await savePlan(plan);
+  return plan;
+}
+
 export async function savePlan(plan: DesktopPlan) {
   await mkdir(ROOT, { recursive: true });
   await writeFile(planFile(plan.id), JSON.stringify(plan, null, 2), "utf8");

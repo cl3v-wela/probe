@@ -50,9 +50,14 @@ export function Sidebar() {
     }
 
     void load();
+    function refresh() {
+      void load();
+    }
+    window.addEventListener("probe-records", refresh);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      window.removeEventListener("probe-records", refresh);
     };
   }, [route]);
 

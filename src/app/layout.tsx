@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { APP_BYLINE, APP_NAME } from "@/lib/app";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Probe",
-  description:
-    "An inspection bot for web products and a release playbook generator for desktop apps.",
+  title: APP_NAME,
+  description: `${APP_BYLINE}. An inspection bot for web products and a release playbook generator for desktop apps.`,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

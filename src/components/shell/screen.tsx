@@ -23,10 +23,10 @@ export function Screen({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="probe-chrome flex h-9 shrink-0 items-center justify-between gap-4 border-b border-[var(--rule)] bg-[var(--paper)] px-3">
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="shrink-0 text-[13px] font-semibold tracking-tight">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="min-w-0 text-[13px] font-semibold tracking-tight">
             {title}
-          </h1>
+          </div>
           {description ? (
             <p className="truncate text-[12px] text-muted-foreground">
               {description}

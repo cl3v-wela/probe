@@ -1,3 +1,4 @@
+import { APP_BYLINE, APP_CREDIT, APP_NAME } from "../app";
 import { fileSlug, formatReportDate } from "../format";
 import { EXPORT_META, type ExportFormat } from "../export/formats";
 import type { DesktopPlan } from "./types";
@@ -26,7 +27,8 @@ export function planToMarkdown(plan: DesktopPlan) {
     `| Product kind | ${plan.kind} |`,
     `| Date | ${formatReportDate(plan.createdAt)} |`,
     `| Cases | ${plan.cases.length} |`,
-    `| Prepared by | Probe |`,
+    `| Prepared by | ${APP_BYLINE} |`,
+    `| Tool | ${APP_NAME} ${APP_CREDIT} |`,
     "",
     "## 2. Scope",
     "",
@@ -55,7 +57,7 @@ export function planToMarkdown(plan: DesktopPlan) {
   lines.push("");
   lines.push("| Role | Name | Date | Signature |");
   lines.push("| --- | --- | --- | --- |");
-  lines.push(`| Prepared by | Probe | ${formatReportDate(plan.createdAt)} | Automated draft |`);
+  lines.push(`| Prepared by | ${APP_BYLINE} | ${formatReportDate(plan.createdAt)} | Automated draft |`);
   lines.push("| Reviewed by |  |  |  |");
   lines.push("| Approved by |  |  |  |");
   lines.push("");
@@ -96,7 +98,7 @@ export function planToHtml(plan: DesktopPlan) {
   </style>
 </head>
 <body>
-  <p class="banner">SOFTWARE TEST PLAN · Probe QA</p>
+  <p class="banner">SOFTWARE TEST PLAN · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</p>
   <h1>${esc(plan.appName)}</h1>
   <h2>1. Document control</h2>
   <table>
@@ -106,7 +108,8 @@ export function planToHtml(plan: DesktopPlan) {
     <tr><th>Product kind</th><td>${esc(plan.kind)}</td></tr>
     <tr><th>Date</th><td>${esc(formatReportDate(plan.createdAt))}</td></tr>
     <tr><th>Cases</th><td>${plan.cases.length}</td></tr>
-    <tr><th>Prepared by</th><td>Probe</td></tr>
+    <tr><th>Prepared by</th><td>${esc(APP_BYLINE)}</td></tr>
+    <tr><th>Tool</th><td>${esc(`${APP_NAME} ${APP_CREDIT}`)}</td></tr>
   </table>
   <h2>2. Scope</h2>
   <p>${esc(plan.summary || "No summary was recorded.")}</p>
@@ -118,7 +121,7 @@ export function planToHtml(plan: DesktopPlan) {
   <table class="signoff">
     <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
     <tbody>
-      <tr><td>Prepared by</td><td>Probe</td><td>${esc(formatReportDate(plan.createdAt))}</td><td>Automated draft</td></tr>
+      <tr><td>Prepared by</td><td>${esc(APP_BYLINE)}</td><td>${esc(formatReportDate(plan.createdAt))}</td><td>Automated draft</td></tr>
       <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
       <tr><td>Approved by</td><td></td><td></td><td></td></tr>
     </tbody>

@@ -116,6 +116,31 @@ pub fn request_stop(data_dir: &Path, id: &str) -> Result<(), String> {
     fs::write(dir.join("stop"), "1").map_err(|e| e.to_string())
 }
 
+pub fn rename_audit(data_dir: &Path, id: &str, label: &str) -> Result<Value, String> {
+    let next = label.trim();
+    if next.is_empty() {
+        return Err("Name the inspection.".into());
+    }
+    let mut audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    audit["label"] = Value::String(next.to_string());
+    let dir = audits_dir(data_dir).join(id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(&audit).map_err(|e| e.to_string())?;
+    fs::write(dir.join("audit.json"), body).map_err(|e| e.to_string())?;
+    Ok(audit)
+}
+
+pub fn rename_plan(data_dir: &Path, id: &str, app_name: &str) -> Result<Value, String> {
+    let next = app_name.trim();
+    if next.is_empty() {
+        return Err("Name the playbook.".into());
+    }
+    let mut plan = get_plan(data_dir, id).ok_or("Playbook not found")?;
+    plan["appName"] = Value::String(next.to_string());
+    save_plan(data_dir, &plan)?;
+    Ok(plan)
+}
+
 pub fn save_plan(data_dir: &Path, plan: &Value) -> Result<(), String> {
     let id = plan
         .get("id")

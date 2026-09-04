@@ -47,7 +47,7 @@ export function TitleBar() {
         mac ? "pl-[78px]" : "pl-2.5"
       }`}
     >
-      <div className="pointer-events-none flex items-center gap-2">
+      <div className="pointer-events-none flex h-full items-center gap-2">
         <ProbeMark className="size-4 rounded-[3px]" />
         <span className="text-xs font-medium tracking-tight text-[var(--chrome-ink)]/80">
           Probe

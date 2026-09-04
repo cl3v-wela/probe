@@ -1,7 +1,11 @@
 export const AUDIT_DRAFT_KEY = "probe-audit-draft";
+export const AUDIT_FORM_KEY = "probe-audit-form";
 
 export type AuditDraft = {
+  id?: string;
   url: string;
+  name?: string;
+  goal?: string;
   script: string;
   headed: boolean;
 };
@@ -9,18 +13,59 @@ export type AuditDraft = {
 export function writeAuditDraft(draft: AuditDraft) {
   try {
     sessionStorage.setItem(AUDIT_DRAFT_KEY, JSON.stringify(draft));
+    writeAuditForm(draft);
   } catch {
     // Private mode — the form just stays empty.
   }
 }
 
-export function takeAuditDraft(): AuditDraft | null {
+export function writeAuditForm(draft: AuditDraft) {
   try {
-    const raw = sessionStorage.getItem(AUDIT_DRAFT_KEY);
+    localStorage.setItem(AUDIT_FORM_KEY, JSON.stringify(draft));
+  } catch {
+    // Private mode.
+  }
+}
+
+export function readAuditForm(): AuditDraft | null {
+  try {
+    const raw = localStorage.getItem(AUDIT_FORM_KEY);
     if (!raw) return null;
-    sessionStorage.removeItem(AUDIT_DRAFT_KEY);
     return JSON.parse(raw) as AuditDraft;
   } catch {
     return null;
   }
+}
+
+export function peekAuditDraft(): AuditDraft | null {
+  try {
+    const raw = sessionStorage.getItem(AUDIT_DRAFT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AuditDraft;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuditDraft() {
+  try {
+    sessionStorage.removeItem(AUDIT_DRAFT_KEY);
+  } catch {
+    // Private mode.
+  }
+}
+
+export function takeAuditDraft(): AuditDraft | null {
+  const draft = peekAuditDraft();
+  if (draft) clearAuditDraft();
+  return draft;
+}
+
+export function loadAuditForm(): AuditDraft | null {
+  const incoming = takeAuditDraft();
+  if (incoming) {
+    writeAuditForm(incoming);
+    return incoming;
+  }
+  return readAuditForm();
 }

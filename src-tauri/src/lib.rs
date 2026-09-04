@@ -49,6 +49,24 @@ fn save_plan(state: State<'_, AppState>, plan: Value) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn rename_audit(
+    state: State<'_, AppState>,
+    id: String,
+    label: String,
+) -> Result<Value, String> {
+    store::rename_audit(&state.data_dir, &id, &label)
+}
+
+#[tauri::command]
+fn rename_plan(
+    state: State<'_, AppState>,
+    id: String,
+    appName: String,
+) -> Result<Value, String> {
+    store::rename_plan(&state.data_dir, &id, &appName)
+}
+
+#[tauri::command]
 async fn start_audit(
     state: State<'_, AppState>,
     input: StartAuditInput,
@@ -194,6 +212,8 @@ pub fn run() {
             list_plans,
             get_plan,
             save_plan,
+            rename_audit,
+            rename_plan,
             start_audit,
             continue_audit,
             stop_audit,

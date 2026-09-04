@@ -51,6 +51,12 @@ export function createWebBackend(): ProbeBackend {
         () => undefined,
       ),
     rerunAudit: (id) => postJson<Audit>(`/api/audits/${id}/rerun`, {}),
+    renameAudit: (id, label) =>
+      fetch(`/api/audits/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      }).then((response) => readJson<Audit>(response)),
     draftSteps: (input: DraftStepsInput) =>
       postJson<{ script: string }>("/api/ai/draft-steps", input).then(
         (body) => body.script,
@@ -62,6 +68,12 @@ export function createWebBackend(): ProbeBackend {
     getPlan: (id) => getOrNull<DesktopPlan>(`/api/plans/${id}`),
     createPlan: (input: CreatePlanInput) =>
       postJson<DesktopPlan>("/api/plans", input),
+    renamePlan: (id, appName) =>
+      fetch(`/api/plans/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appName }),
+      }).then((response) => readJson<DesktopPlan>(response)),
     screenshotSrc: (auditId, filename) =>
       `/api/audits/${auditId}/files/${filename}`,
     async exportReport(kind, id, format) {

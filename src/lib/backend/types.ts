@@ -58,10 +58,12 @@ export interface ProbeBackend {
   continueAudit(id: string): Promise<void>;
   stopAudit(id: string): Promise<void>;
   rerunAudit(id: string): Promise<Audit>;
+  renameAudit(id: string, label: string): Promise<Audit>;
   draftSteps(input: DraftStepsInput): Promise<string>;
   listPlans(): Promise<PlanSummary[]>;
   getPlan(id: string): Promise<DesktopPlan | null>;
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;
+  renamePlan(id: string, appName: string): Promise<DesktopPlan>;
   /** A URL the webview can load for a stored screenshot. */
   screenshotSrc(auditId: string, filename: string): string;
   /** Hands a report file to the user (download or save dialog). */

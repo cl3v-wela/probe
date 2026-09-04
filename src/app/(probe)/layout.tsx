@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { DesktopBehaviors } from "@/components/shell/desktop-behaviors";
 import { Sidebar } from "@/components/shell/sidebar";
 import { ThemeProvider } from "@/components/shell/theme-provider";
+import { ToastHost } from "@/components/shell/toast";
 import { TitleBar } from "@/components/shell/title-bar";
 import { IS_TAURI } from "@/lib/backend";
 
@@ -18,20 +19,22 @@ export default function ProbeShellLayout({
 }) {
   return (
     <ThemeProvider>
-      {IS_TAURI ? <TitleBar /> : null}
-      <DesktopBehaviors />
-      <div className="flex min-h-0 flex-1">
-        <Suspense
-          fallback={
-            <aside className="w-56 shrink-0 border-r border-sidebar-border bg-sidebar" />
-          }
-        >
-          <Sidebar />
-        </Suspense>
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {children}
-        </main>
-      </div>
+      <ToastHost>
+        {IS_TAURI ? <TitleBar /> : null}
+        <DesktopBehaviors />
+        <div className="flex min-h-0 flex-1">
+          <Suspense
+            fallback={
+              <aside className="w-56 shrink-0 border-r border-sidebar-border bg-sidebar" />
+            }
+          >
+            <Sidebar />
+          </Suspense>
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {children}
+          </main>
+        </div>
+      </ToastHost>
     </ThemeProvider>
   );
 }

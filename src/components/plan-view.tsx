@@ -7,6 +7,7 @@ import { backend } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import type { DesktopPlan, PlanCase } from "@/lib/plans/types";
 import { ExportMarkdownButton } from "./export-markdown-button";
+import { RenameTitle } from "./rename-title";
 import { EmptyPane, Screen } from "./shell/screen";
 
 type State =
@@ -78,7 +79,16 @@ function PlanLoader({ id }: { id: string }) {
   const { plan } = state;
   return (
     <Screen
-      title={plan.appName}
+      title={
+          <RenameTitle
+            value={plan.appName}
+            onSave={async (appName) => {
+              const next = await backend().renamePlan(plan.id, appName);
+              setState({ phase: "ready", plan: next });
+              window.dispatchEvent(new Event("probe-records"));
+            }}
+          />
+        }
       description={`${plan.platform} · ${plan.kind} · ${plan.cases.length} cases · ${formatDate(plan.createdAt)}`}
       actions={
         <ExportMarkdownButton kind="plan" id={plan.id}>
