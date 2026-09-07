@@ -18,7 +18,8 @@ export async function GET(
   const formatParam = search.get("format");
   const format = isExportFormat(formatParam) ? formatParam : "markdown";
   const meta = EXPORT_META[format];
-  return new Response(renderPlanExport(plan, format, search.get("by")), {
+  const by = search.get("by") ?? undefined;
+  return new Response(renderPlanExport(plan, format, by), {
     headers: {
       "Content-Type": meta.mime,
       "Content-Disposition": `attachment; filename="${planFileName(plan, format)}"`,

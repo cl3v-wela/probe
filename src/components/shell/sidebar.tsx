@@ -162,7 +162,7 @@ function Group({
 
 function inspectionRow(audit: AuditSummary) {
   if (audit.status === "completed") {
-    const rail =
+    const rail: Rail =
       audit.releaseCall === "ship"
         ? "ship"
         : audit.releaseCall === "caution"

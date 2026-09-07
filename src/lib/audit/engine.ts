@@ -448,22 +448,28 @@ async function inspectPage(
   let screenshotDesktop: string | null = null;
   let screenshotMobile: string | null = null;
   try {
-    await page.setViewportSize({ width: 1280, height: 800 });
+    if (!options.stay) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
     await options.beforeShot?.();
     await page.screenshot({
       path: screenshotPath(audit.id, desktopName),
       fullPage: false,
     });
     screenshotDesktop = desktopName;
-    await page.setViewportSize({ width: 390, height: 844 });
-    await delay(200);
-    await options.beforeShot?.();
-    await page.screenshot({
-      path: screenshotPath(audit.id, mobileName),
-      fullPage: false,
-    });
-    screenshotMobile = mobileName;
-    await page.setViewportSize({ width: 1280, height: 800 });
+    // Scripted runs already hold a viewport shot per step, and swapping the
+    // viewport resizes the headed window, which reads as flicker. Only crawl
+    // runs take the mobile shot, since that is where the layout finding matters.
+    if (!options.stay) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await delay(200);
+      await page.screenshot({
+        path: screenshotPath(audit.id, mobileName),
+        fullPage: false,
+      });
+      screenshotMobile = mobileName;
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
   } catch {
     // Screenshots are evidence, not a reason to fail the audit.
   }

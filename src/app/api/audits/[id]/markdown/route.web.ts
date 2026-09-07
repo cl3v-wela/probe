@@ -19,7 +19,7 @@ export async function GET(
   const scopeParam = params_url.searchParams.get("scope");
   const format = isExportFormat(formatParam) ? formatParam : "markdown";
   const scope = isExportScope(scopeParam) ? scopeParam : "full";
-  const by = params_url.searchParams.get("by");
+  const by = params_url.searchParams.get("by") ?? undefined;
   const images =
     format === "html" ? await loadAuditImageUris(audit) : {};
   const meta = EXPORT_META[format];
