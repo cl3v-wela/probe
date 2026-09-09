@@ -168,10 +168,14 @@ pub fn start(
     Ok(value)
 }
 
+/// Runs the drafter. The sidecar prints `{ "phase": … }` lines while it works
+/// and then one `{ "script": … }` or `{ "error": … }`; each phase is handed to
+/// `on_phase` as it arrives so the UI can show what is happening.
 pub fn draft_steps(
     node: &Path,
     crawler_dir: &Path,
     input: &DraftStepsInput,
+    on_phase: &dyn Fn(Value),
 ) -> Result<String, String> {
     let script = crawler_dir.join("crawler.cjs");
     if !script.is_file() {
@@ -211,30 +215,56 @@ pub fn draft_steps(
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = command
-        .output()
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Could not start the inspection sidecar: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let first_line = stdout.lines().next().unwrap_or("").trim();
-    if first_line.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(if stderr.trim().is_empty() {
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    // Collect stderr on the side so a crash still yields a readable message.
+    let stderr_task = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut text);
+        text
+    });
+
+    let mut outcome: Option<Result<String, String>> = None;
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(phase) = value.get("phase") {
+            on_phase(phase.clone());
+            continue;
+        }
+        if let Some(error) = value.get("error").and_then(Value::as_str) {
+            outcome = Some(Err(error.to_string()));
+            break;
+        }
+        if let Some(script) = value.get("script").and_then(Value::as_str) {
+            outcome = Some(Ok(script.to_string()));
+            break;
+        }
+    }
+    let _ = child.wait();
+    let stderr_text = stderr_task.join().unwrap_or_default();
+
+    outcome.unwrap_or_else(|| {
+        Err(if stderr_text.trim().is_empty() {
             "The model did not return a script.".into()
         } else {
-            stderr.lines().next().unwrap_or(stderr.trim()).to_string()
-        });
-    }
-    let value: Value = serde_json::from_str(first_line).map_err(|_| {
-        format!("Unexpected output from the inspection sidecar: {first_line}")
-    })?;
-    if let Some(error) = value.get("error").and_then(Value::as_str) {
-        return Err(error.to_string());
-    }
-    value
-        .get("script")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "The model did not return a script.".into())
+            stderr_text
+                .lines()
+                .next()
+                .unwrap_or(stderr_text.trim())
+                .to_string()
+        })
+    })
 }
 
 fn drain<R: Read>(reader: BufReader<R>, tag: &str) {

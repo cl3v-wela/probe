@@ -12,6 +12,7 @@ import { ExportMenuItems, useExportReport } from "./export-actions";
 import { RenameTitle } from "./rename-title";
 import { EmptyPane, Screen } from "./shell/screen";
 import { useToast } from "./shell/toast";
+import { Skeleton, SkeletonLines, SkeletonTable } from "./ui/skeleton";
 
 type State =
   | { phase: "loading" }
@@ -57,8 +58,11 @@ function PlanLoader({ id }: { id: string }) {
 
   if (state.phase === "loading") {
     return (
-      <Screen title="Playbook">
-        <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>
+      <Screen title={<Skeleton className="h-3.5 w-40" />}>
+        <div aria-busy="true" aria-label="Loading playbook" className="px-3 py-3">
+          <SkeletonLines lines={3} className="max-w-md" />
+          <SkeletonTable rows={5} columns={4} className="mt-3 px-0" />
+        </div>
       </Screen>
     );
   }

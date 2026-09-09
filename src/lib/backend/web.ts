@@ -3,6 +3,8 @@ import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import { readOperatorName } from "@/lib/operator";
 import type {
   AuditSummary,
+  DraftPhase,
+  DraftPhaseListener,
   DraftStepsInput,
   PlanSummary,
   ProbeBackend,
@@ -32,6 +34,56 @@ function blobToDataUri(blob: Blob) {
     reader.onerror = () => reject(reader.error ?? new Error("Could not read image"));
     reader.readAsDataURL(blob);
   });
+}
+
+/**
+ * The draft route streams NDJSON: `{ phase }` lines while it works, then one
+ * `{ script }` or `{ error }`. Each phase is handed to `onPhase` as it lands.
+ */
+async function readDraftStream(
+  url: string,
+  payload: DraftStepsInput,
+  onPhase?: DraftPhaseListener,
+): Promise<string> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok || !response.body) {
+    return readJson<{ script: string }>(response).then((body) => body.script);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let script: string | null = null;
+  let failure: string | null = null;
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as {
+      phase?: DraftPhase;
+      script?: string;
+      error?: string;
+    };
+    if (event.phase) onPhase?.(event.phase);
+    if (typeof event.script === "string") script = event.script;
+    if (typeof event.error === "string") failure = event.error;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      take(buffer.slice(0, newline));
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+    }
+  }
+  take(buffer);
+  if (failure) throw new Error(failure);
+  if (script === null) throw new Error("The model did not return a script.");
+  return script;
 }
 
 function postJson<T>(url: string, payload: unknown) {
@@ -67,6 +119,12 @@ export function createWebBackend(): ProbeBackend {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label }),
       }).then((response) => readJson<Audit>(response)),
+    favoriteAudit: (id, favorite) =>
+      fetch(`/api/audits/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ favorite }),
+      }).then((response) => readJson<Audit>(response)),
     updateAudit: (id, input: UpdateAuditInput) =>
       fetch(`/api/audits/${id}`, {
         method: "PATCH",
@@ -81,10 +139,8 @@ export function createWebBackend(): ProbeBackend {
       fetch(`/api/audits/${id}`, { method: "DELETE" }).then((response) =>
         readJson<{ ok: boolean }>(response).then(() => undefined),
       ),
-    draftSteps: (input: DraftStepsInput) =>
-      postJson<{ script: string }>("/api/ai/draft-steps", input).then(
-        (body) => body.script,
-      ),
+    draftSteps: (input: DraftStepsInput, onPhase) =>
+      readDraftStream("/api/ai/draft-steps", input, onPhase),
     listPlans: () =>
       fetch("/api/plans", { cache: "no-store" }).then((r) =>
         readJson<PlanSummary[]>(r),

@@ -4,6 +4,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -96,16 +97,57 @@ export class AuditStopped extends Error {
   }
 }
 
+/**
+ * A run is alive while its engine keeps touching the heartbeat file. If the
+ * process died (app restart, crash, sidecar rebuilt mid-run) the file goes
+ * stale and nobody would ever pick up a stop flag, so readers mark the run
+ * stopped themselves. Mirrored in src-tauri/src/store.rs.
+ */
+export const HEARTBEAT_MS = 3000;
+const DEAD_AFTER_MS = 15_000;
+const ORPHAN_NOTE = "Stopped — Probe was closed while this run was in progress.";
+
+export function isLiveStatus(status: Audit["status"]) {
+  return status === "queued" || status === "running" || status === "waiting";
+}
+
+export async function touchHeartbeat(id: string): Promise<void> {
+  await writeFile(heartbeatFile(id), String(Date.now()), "utf8").catch(
+    () => undefined,
+  );
+}
+
+async function lastSeen(id: string): Promise<number> {
+  const times = await Promise.all(
+    [heartbeatFile(id), auditFile(id)].map((file) =>
+      stat(file)
+        .then((info) => info.mtimeMs)
+        .catch(() => 0),
+    ),
+  );
+  return Math.max(...times);
+}
+
+async function reconcileDead(audit: Audit): Promise<Audit> {
+  if (!isLiveStatus(audit.status)) return audit;
+  const seen = await lastSeen(audit.id);
+  if (seen === 0 || Date.now() - seen < DEAD_AFTER_MS) return audit;
+  audit.status = "stopped";
+  audit.progress = ORPHAN_NOTE;
+  audit.error = undefined;
+  await saveAudit(audit);
+  await Promise.all([
+    unlink(stopFile(audit.id)).catch(() => undefined),
+    unlink(continueFile(audit.id)).catch(() => undefined),
+  ]);
+  return audit;
+}
+
 export async function requestStop(id: string): Promise<void> {
   const audit = await getAudit(id);
   if (!audit) throw new Error("Audit not found");
-  if (
-    audit.status !== "queued" &&
-    audit.status !== "running" &&
-    audit.status !== "waiting"
-  ) {
-    throw new Error("This inspection is not running.");
-  }
+  // getAudit already marked a dead run stopped; nothing left to signal.
+  if (!isLiveStatus(audit.status)) return;
   await mkdir(auditDir(id), { recursive: true });
   await writeFile(stopFile(id), "1", "utf8");
 }
@@ -154,6 +196,14 @@ function stopFile(id: string) {
   return path.join(auditDir(id), "stop");
 }
 
+function favoriteFile(id: string) {
+  return path.join(auditDir(id), "favorite");
+}
+
+function heartbeatFile(id: string) {
+  return path.join(auditDir(id), "heartbeat");
+}
+
 export async function deleteAudit(id: string): Promise<void> {
   if (!isSafeId(id)) throw new Error("Inspection not found");
   const audit = await getAudit(id);
@@ -179,6 +229,21 @@ export async function renameAudit(id: string, label: string): Promise<Audit> {
   if (!next) throw new Error("Name the inspection.");
   audit.label = next;
   await saveAudit(audit);
+  return audit;
+}
+
+/** Allowed while a run is live; it only touches the marker, not the run. */
+export async function favoriteAudit(id: string, favorite: boolean): Promise<Audit> {
+  if (!isSafeId(id)) throw new Error("Inspection not found");
+  const audit = await getAudit(id);
+  if (!audit) throw new Error("Inspection not found");
+  if (favorite) {
+    await writeFile(favoriteFile(id), "1", "utf8");
+    audit.favorite = true;
+  } else {
+    await unlink(favoriteFile(id)).catch(() => undefined);
+    delete audit.favorite;
+  }
   return audit;
 }
 
@@ -238,6 +303,18 @@ export async function saveAudit(audit: Audit): Promise<void> {
 }
 
 export async function getAudit(id: string): Promise<Audit | null> {
+  const audit = await readAudit(id);
+  if (!audit) return null;
+  // The pin lives in its own marker file so a running engine, which rewrites
+  // audit.json from memory, cannot clobber it. Mirrored in store.rs.
+  const pinned = await stat(favoriteFile(id)).then(() => true, () => false);
+  if (pinned) audit.favorite = true;
+  else delete audit.favorite;
+  return reconcileDead(audit);
+}
+
+/** Raw read with no liveness check; the engine uses this on its own run. */
+export async function readAudit(id: string): Promise<Audit | null> {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const raw = await readFile(auditFile(id), "utf8");
@@ -261,6 +338,7 @@ export async function listAudits(): Promise<Audit[]> {
   try {
     const ids = await readdir(ROOT);
     const audits = await Promise.all(ids.map((id) => getAudit(id)));
+    // getAudit reconciles dead runs, so a stale "running" row never lingers.
     return audits
       .filter((audit): audit is Audit => Boolean(audit))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

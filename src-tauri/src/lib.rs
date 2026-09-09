@@ -5,7 +5,7 @@ mod store;
 use crawler::{DraftStepsInput, StartAuditInput};
 use serde_json::Value;
 use std::path::PathBuf;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 pub struct AppState {
     data_dir: PathBuf,
@@ -65,6 +65,15 @@ fn rename_audit(
     label: String,
 ) -> Result<Value, String> {
     store::rename_audit(&state.data_dir, &id, &label)
+}
+
+#[tauri::command]
+fn favorite_audit(
+    state: State<'_, AppState>,
+    id: String,
+    favorite: bool,
+) -> Result<Value, String> {
+    store::favorite_audit(&state.data_dir, &id, favorite)
 }
 
 #[tauri::command]
@@ -212,6 +221,7 @@ async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, St
 
 #[tauri::command]
 async fn draft_steps(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     input: DraftStepsInput,
 ) -> Result<String, String> {
@@ -219,7 +229,11 @@ async fn draft_steps(
     let crawler_dir = state.crawler_dir.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        crawler::draft_steps(&node, &crawler_dir, &input)
+        crawler::draft_steps(&node, &crawler_dir, &input, &|phase| {
+            // Forwarded to the webview; the frontend listens while the
+            // command is in flight.
+            let _ = app.emit("draft-progress", phase);
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -264,6 +278,7 @@ pub fn run() {
             get_plan,
             save_plan,
             rename_audit,
+            favorite_audit,
             update_audit,
             audit_script,
             rename_plan,

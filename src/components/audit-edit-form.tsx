@@ -6,6 +6,7 @@ import { readAiSettings } from "@/lib/ai/config";
 import type { Audit } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
 import { useToast } from "@/components/shell/toast";
+import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
 
 const SCRIPT_HINT = `goto /login
 fill Email you@company.com
@@ -30,6 +31,7 @@ export function AuditEditForm({
   const [headed, setHeaded] = useState(Boolean(audit.headed));
   const [busy, setBusy] = useState<"save" | "run" | "draft" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const drafting = useDraftPhases();
   const [baseline, setBaseline] = useState(() =>
     formKey(audit.label, audit.targetUrl, "", audit.script ?? "", Boolean(audit.headed)),
   );
@@ -101,21 +103,26 @@ export function AuditEditForm({
   async function draft() {
     setBusy("draft");
     setError(null);
+    drafting.start();
     try {
       const ai = readAiSettings();
-      const next = await backend().draftSteps({
-        url,
-        goal,
-        apiKey: ai.apiKey,
-        baseUrl: ai.baseUrl,
-        model: ai.model,
-      });
+      const next = await backend().draftSteps(
+        {
+          url,
+          goal,
+          apiKey: ai.apiKey,
+          baseUrl: ai.baseUrl,
+          model: ai.model,
+        },
+        drafting.push,
+      );
       setScript(next);
       if (/\bpause\b/i.test(next)) setHeaded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setBusy(null);
+      drafting.clear();
     }
   }
 
@@ -171,17 +178,24 @@ export function AuditEditForm({
           {busy === "draft" ? "Drafting…" : "Draft steps"}
         </button>
       </div>
+      {busy === "draft" ? (
+        <DraftProgress phases={drafting.phases} className="mt-2" />
+      ) : null}
       <label className="mt-2 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, see, wait, pause.
+        Steps — one per line: goto, go to, click, fill, see, press, wait, pause.
       </label>
-      <textarea
-        rows={8}
-        value={script}
-        onChange={(event) => setScript(event.target.value)}
-        placeholder={SCRIPT_HINT}
-        disabled={busy !== null}
-        className="mt-1 min-h-36 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
-      />
+      {busy === "draft" ? (
+        <ScriptSkeleton className="mt-1 min-h-36" />
+      ) : (
+        <textarea
+          rows={8}
+          value={script}
+          onChange={(event) => setScript(event.target.value)}
+          placeholder={SCRIPT_HINT}
+          disabled={busy !== null}
+          className="mt-1 min-h-36 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+        />
+      )}
       {error ? (
         <p className="mt-2 text-[12px] text-destructive" role="alert">
           {error}

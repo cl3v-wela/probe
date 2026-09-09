@@ -1,11 +1,13 @@
 "use client";
 
+import { Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Audit } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { AuditEditForm } from "./audit-edit-form";
 import { AuditReport } from "./audit-report";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
@@ -13,6 +15,7 @@ import { DeleteDialog } from "./confirm-delete";
 import { ExportMenuItems, useExportReport } from "./export-actions";
 import { EmptyPane, Screen } from "./shell/screen";
 import { useToast } from "./shell/toast";
+import { Skeleton, SkeletonLines } from "./ui/skeleton";
 
 const POLL_MS = 800;
 
@@ -90,8 +93,8 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
 
   if (state.phase === "loading") {
     return (
-      <Screen title="Inspection">
-        <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>
+      <Screen title={<Skeleton className="h-3.5 w-40" />}>
+        <AuditSkeleton />
       </Screen>
     );
   }
@@ -112,26 +115,37 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
       audit.status === "running" ||
       audit.status === "waiting";
 
+    // Only the pin changes here; a live run's poll keeps the rest current.
+    const setFavorite = (favorite: boolean) =>
+      setState((current) =>
+        current.phase === "ready"
+          ? { phase: "ready", audit: { ...current.audit, favorite } }
+          : current,
+      );
+
     return (
       <Screen
         title={audit.label}
         description={editing ? "Edit" : meta}
         actions={
-          live ? (
-            <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
-          ) : editing ? (
-            <button
-              type="button"
-              className="probe-btn"
-              onClick={() => router.push(`/audits?id=${audit.id}`)}
-            >
-              Cancel
-            </button>
-          ) : audit.status === "completed" ||
-            audit.status === "failed" ||
-            audit.status === "stopped" ? (
-            <AuditActions audit={audit} />
-          ) : null
+          <span className="flex items-center gap-1.5">
+            <FavoriteButton audit={audit} onChange={setFavorite} />
+            {live ? (
+              <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
+            ) : editing ? (
+              <button
+                type="button"
+                className="probe-btn"
+                onClick={() => router.push(`/audits?id=${audit.id}`)}
+              >
+                Cancel
+              </button>
+            ) : audit.status === "completed" ||
+              audit.status === "failed" ||
+              audit.status === "stopped" ? (
+              <AuditActions audit={audit} />
+            ) : null}
+          </span>
         }
       >
         {editing && !live ? (
@@ -155,6 +169,70 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
         </Link>
       </EmptyPane>
     </Screen>
+  );
+}
+
+/** Mirrors the report layout: summary strip, tab row, then a few table rows. */
+function AuditSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading inspection" className="flex flex-col">
+      <div className="border-b border-[var(--rule)] px-3 py-2">
+        <Skeleton className="h-3 w-72" />
+        <Skeleton className="mt-2 h-1 w-full" />
+        <Skeleton className="mt-2 h-3 w-48" />
+      </div>
+      <div className="flex gap-3 border-b border-[var(--rule)] px-3 py-1.5">
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-3 w-12" />
+      </div>
+      <div className="flex flex-col gap-2.5 px-3 py-3">
+        <SkeletonLines lines={5} />
+      </div>
+    </div>
+  );
+}
+
+function FavoriteButton({
+  audit,
+  onChange,
+}: {
+  audit: Audit;
+  onChange: (favorite: boolean) => void;
+}) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const pinned = Boolean(audit.favorite);
+
+  async function toggle() {
+    setBusy(true);
+    try {
+      const next = await backend().favoriteAudit(audit.id, !pinned);
+      onChange(Boolean(next.favorite));
+      // Lists pin favorites first, so let the sidebar reload.
+      window.dispatchEvent(new Event("probe-records"));
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="probe-btn px-1.5"
+      aria-pressed={pinned}
+      aria-label={pinned ? "Remove from favorites" : "Add to favorites"}
+      title={pinned ? "Remove from favorites" : "Add to favorites"}
+      disabled={busy}
+      onClick={() => void toggle()}
+    >
+      <Star
+        className={cn("size-3.5", pinned && "fill-amber-400 text-amber-500")}
+        strokeWidth={1.75}
+      />
+    </button>
   );
 }
 
@@ -249,9 +327,22 @@ function LiveActions({ id, waiting }: { id: string; waiting: boolean }) {
   );
 }
 
+const STOP_GRACE_MS = 10_000;
+
 function StopButton({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A stop is only a request; the run acknowledges it by changing status,
+  // which unmounts this button. If that never comes, hand the button back.
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setTimeout(() => {
+      setBusy(false);
+      setError("Run did not respond. Try again.");
+    }, STOP_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
 
   async function stop() {
     setBusy(true);

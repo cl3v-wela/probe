@@ -7,6 +7,7 @@ import type {
 import { APP_CREDIT, APP_NAME } from "../app";
 import { preparedBy } from "../operator";
 import {
+  fileDate,
   fileSlug,
   formatDuration,
   formatReportDate,
@@ -15,13 +16,20 @@ import {
 } from "../format";
 import { EXPORT_META, type ExportFormat, type ExportScope } from "../export/formats";
 
+/** File name without extension; also used as the PDF title. */
+export function auditFileStem(audit: Audit, scope: ExportScope = "full") {
+  const prefix = scope === "acceptance" ? "QA-Acceptance" : "QA-Report";
+  return [prefix, fileSlug(audit.label), fileDate(audit.createdAt)]
+    .filter(Boolean)
+    .join("-");
+}
+
 export function auditFileName(
   audit: Audit,
   format: ExportFormat,
   scope: ExportScope = "full",
 ) {
-  const prefix = scope === "acceptance" ? "QA-Acceptance" : "QA-Report";
-  return `${prefix}-${fileSlug(audit.label)}.${EXPORT_META[format].extension}`;
+  return `${auditFileStem(audit, scope)}.${EXPORT_META[format].extension}`;
 }
 
 export function screenshotFilenames(audit: Audit) {

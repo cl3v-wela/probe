@@ -5,6 +5,7 @@ import type {
   UpdateAuditInput,
 } from "@/lib/audit/types";
 import type { ExportFormat, ExportScope } from "@/lib/export/formats";
+import type { DraftPhaseListener } from "@/lib/ai/draft";
 import type {
   CreatePlanInput,
   DesktopKind,
@@ -17,6 +18,7 @@ export type AuditSummary = {
   createdAt: string;
   targetUrl: string;
   label: string;
+  favorite: boolean;
   status: AuditStatus;
   score?: number;
   releaseCall?: ReleaseCall;
@@ -31,6 +33,8 @@ export type PlanSummary = {
   kind: DesktopKind;
   caseCount: number;
 };
+
+export type { DraftPhase, DraftPhaseListener } from "@/lib/ai/draft";
 
 export type DraftStepsInput = {
   url: string;
@@ -64,10 +68,12 @@ export interface ProbeBackend {
   stopAudit(id: string): Promise<void>;
   rerunAudit(id: string): Promise<Audit>;
   renameAudit(id: string, label: string): Promise<Audit>;
+  favoriteAudit(id: string, favorite: boolean): Promise<Audit>;
   updateAudit(id: string, input: UpdateAuditInput): Promise<Audit>;
   auditScript(id: string): Promise<string>;
   deleteAudit(id: string): Promise<void>;
-  draftSteps(input: DraftStepsInput): Promise<string>;
+  /** `onPhase` fires as the drafter moves through its steps. */
+  draftSteps(input: DraftStepsInput, onPhase?: DraftPhaseListener): Promise<string>;
   listPlans(): Promise<PlanSummary[]>;
   getPlan(id: string): Promise<DesktopPlan | null>;
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;
@@ -88,12 +94,18 @@ export interface ProbeBackend {
   demoUrl(): Promise<string>;
 }
 
+/** Favorites first; within each group the original (newest-first) order holds. */
+export function pinnedFirst<T extends { favorite: boolean }>(items: T[]): T[] {
+  return [...items].sort((a, b) => Number(b.favorite) - Number(a.favorite));
+}
+
 export function summarizeAudit(audit: Audit): AuditSummary {
   return {
     id: audit.id,
     createdAt: audit.createdAt,
     targetUrl: audit.targetUrl,
     label: audit.label,
+    favorite: Boolean(audit.favorite),
     status: audit.status,
     score: audit.score,
     releaseCall: audit.releaseCall,

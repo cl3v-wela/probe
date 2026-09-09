@@ -8,6 +8,17 @@ export type DraftStepsInput = {
   model?: string;
 };
 
+/**
+ * One thing the drafter is doing right now. Emitted in order so the UI can
+ * show what has happened, not just that something is happening.
+ */
+export type DraftPhase = {
+  step: "prepare" | "ask" | "check" | "retry";
+  text: string;
+};
+
+export type DraftPhaseListener = (phase: DraftPhase) => void;
+
 const SYSTEM = `You write Probe inspection scripts. Reply with the script only — no markdown fences, no commentary.
 
 Allowed lines:
@@ -17,6 +28,7 @@ click <label>
 fill <field> <value>
 see <field>
 see <field> is <value>
+press <key>
 wait <milliseconds-or-visible-text>
 pause
 
@@ -26,12 +38,18 @@ Rules:
 - If they mention OTP, 2FA, or a code from a phone, add pause after the sign-in click so the user can type the code.
 - Use see to check a field exists or equals a value. Do not use wait for field labels.
 - wait is a delay in ms, or text that must be painted on screen.
+- press sends one key to the page (press Escape, press Enter, press Control+S). In Frappe child tables, click "Add Row", fill the column, then press Escape to close the row before Save.
+- Quote a field or value that has spaces: fill "Send by" "Selected Students".
 - Prefer real paths when obvious (/login, /app). Otherwise click the visible name (go to Enrollees).
 - Do not invent extra tours. Cover only what they asked.`;
 
-export async function draftInspectionSteps(input: DraftStepsInput): Promise<string> {
+export async function draftInspectionSteps(
+  input: DraftStepsInput,
+  onPhase: DraftPhaseListener = () => undefined,
+): Promise<string> {
   const goal = input.goal.trim();
   if (!goal) throw new Error("Say what Probe should do.");
+  onPhase({ step: "prepare", text: "Checking the API key and model settings" });
   const apiKey =
     input.apiKey?.trim() ||
     process.env.PROBE_AI_KEY?.trim() ||
@@ -54,6 +72,11 @@ export async function draftInspectionSteps(input: DraftStepsInput): Promise<stri
       attempt === 0
         ? `Product URL: ${input.url}\nWhat to do: ${goal}`
         : `Product URL: ${input.url}\nWhat to do: ${goal}\n\nYour last script was invalid:\n${lastParseError}\nRewrite the whole script.`;
+    onPhase(
+      attempt === 0
+        ? { step: "ask", text: `Sending your goal and ${shortHost(input.url)} to ${model}` }
+        : { step: "retry", text: `The first script had an error — asking ${model} to rewrite it` },
+    );
 
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
@@ -82,6 +105,7 @@ export async function draftInspectionSteps(input: DraftStepsInput): Promise<stri
 
     const raw = body?.choices?.[0]?.message?.content?.trim();
     if (!raw) throw new Error("The model returned an empty script.");
+    onPhase({ step: "check", text: "Reading the reply and checking every line is a valid step" });
     const script = stripFences(raw);
     try {
       if (parseScript(script).length === 0) {
@@ -94,6 +118,14 @@ export async function draftInspectionSteps(input: DraftStepsInput): Promise<stri
   }
 
   throw new Error(lastParseError || "The model returned an invalid script.");
+}
+
+function shortHost(url: string) {
+  try {
+    return new URL(url).host || "the product";
+  } catch {
+    return url.trim() || "the product";
+  }
 }
 
 function stripFences(text: string) {

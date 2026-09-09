@@ -42,6 +42,7 @@ export async function GET() {
       createdAt: audit.createdAt,
       targetUrl: audit.targetUrl,
       label: audit.label,
+      favorite: Boolean(audit.favorite),
       status: audit.status,
       score: audit.score,
       releaseCall: audit.releaseCall,

@@ -4,10 +4,73 @@ export type ScriptStep =
   | { kind: "fill"; target: string; value: string }
   | { kind: "wait"; ms?: number; text?: string }
   | { kind: "see"; target: string; value?: string }
+  | { kind: "press"; key: string }
   | { kind: "pause" };
 
-export const SECRET_FIELD =
-  /password|passwd|secret|otp|token|pin|passcode|api\s*key|apikey/i;
+const KEY_ALIASES: Record<string, string> = {
+  esc: "Escape",
+  escape: "Escape",
+  enter: "Enter",
+  return: "Enter",
+  tab: "Tab",
+  space: "Space",
+  spacebar: "Space",
+  backspace: "Backspace",
+  del: "Delete",
+  delete: "Delete",
+  up: "ArrowUp",
+  down: "ArrowDown",
+  left: "ArrowLeft",
+  right: "ArrowRight",
+  arrowup: "ArrowUp",
+  arrowdown: "ArrowDown",
+  arrowleft: "ArrowLeft",
+  arrowright: "ArrowRight",
+  home: "Home",
+  end: "End",
+  pageup: "PageUp",
+  pgup: "PageUp",
+  pagedown: "PageDown",
+  pgdn: "PageDown",
+  ctrl: "Control",
+  control: "Control",
+  shift: "Shift",
+  alt: "Alt",
+  option: "Alt",
+  cmd: "Meta",
+  command: "Meta",
+  meta: "Meta",
+  win: "Meta",
+};
+
+/** `esc` → Escape, `ctrl+s` → Control+s, `F5` stays F5. */
+export function normalizeKey(input: string) {
+  return input
+    .trim()
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const alias = KEY_ALIASES[part.toLowerCase()];
+      if (alias) return alias;
+      if (/^f\d{1,2}$/i.test(part)) return part.toUpperCase();
+      if (part.length === 1) return part;
+      return part[0].toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join("+");
+}
+
+/**
+ * A field holds a secret when its name *is* the secret (Password, OTP, API
+ * Key), not when it merely mentions one (OTP Issuer Name, Token Expiry).
+ * Word boundaries keep “Shipping” and “Spinner” from tripping on “pin”.
+ */
+const SECRET_WORD =
+  /\b(password|passwd|passcode|secret|otp|token|pin|api\s*key|apikey)\b(?!\s+(name|issuer|method|type|expiry|expires|expiration|length|enabled?|app|policy|hint|timeout|validity|provider|label|count|attempts|digits|required|url|sender|template|settings?)\b)/i;
+
+export function isSecretField(target: string) {
+  return SECRET_WORD.test(target.replace(/[_-]+/g, " "));
+}
 
 export function parseScript(source: string): ScriptStep[] {
   const steps: ScriptStep[] = [];
@@ -35,13 +98,25 @@ export function parseScript(source: string): ScriptStep[] {
       steps.push({ kind: "pause" });
       continue;
     }
-    if (verb !== "click" && verb !== "fill" && verb !== "wait" && verb !== "see") {
+    if (
+      verb !== "click" &&
+      verb !== "fill" &&
+      verb !== "wait" &&
+      verb !== "see" &&
+      verb !== "press"
+    ) {
       throw new Error(
-        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, wait, or pause.`,
+        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, press, wait, or pause.`,
       );
     }
     if (!rest) {
       throw new Error(`${where}: ${verb} needs an argument.`);
+    }
+    if (verb === "press") {
+      const key = normalizeKey(takeLabel(rest));
+      if (!key) throw new Error(`${where}: press needs a key, like press Escape.`);
+      steps.push({ kind: "press", key });
+      continue;
     }
     if (verb === "click") {
       steps.push({ kind: "click", target: takeLabel(rest) });
@@ -78,13 +153,13 @@ export function redactScript(source: string): string {
       const fill = trimmed.match(/^fill\s+([\s\S]+)$/i);
       if (fill) {
         const field = takeFieldAndValue(fill[1]);
-        if (!field || !SECRET_FIELD.test(field.target)) return line;
+        if (!field || !isSecretField(field.target)) return line;
         return `${indent}fill ${quoteIfNeeded(field.target)} [redacted]`;
       }
       const see = trimmed.match(/^see\s+([\s\S]+)$/i);
       if (!see) return line;
       const step = parseSee(see[1], "redact");
-      if (step.value === undefined || !SECRET_FIELD.test(step.target)) return line;
+      if (step.value === undefined || !isSecretField(step.target)) return line;
       return `${indent}see ${quoteIfNeeded(step.target)} is [redacted]`;
     })
     .join("\n");
@@ -98,14 +173,15 @@ export function describeStep(step: ScriptStep) {
   if (step.kind === "pause") return "pause — finish sign-in / OTP";
   if (step.kind === "goto") return `goto ${step.target}`;
   if (step.kind === "click") return `click ${step.target}`;
+  if (step.kind === "press") return `press ${step.key}`;
   if (step.kind === "fill") {
-    return SECRET_FIELD.test(step.target)
+    return isSecretField(step.target)
       ? `fill ${step.target} [redacted]`
       : `fill ${step.target}`;
   }
   if (step.kind === "see") {
     if (step.value === undefined) return `see ${step.target}`;
-    return SECRET_FIELD.test(step.target)
+    return isSecretField(step.target)
       ? `see ${step.target} is [redacted]`
       : `see ${step.target} is ${step.value}`;
   }
@@ -123,6 +199,9 @@ export function expectedFor(step: ScriptStep) {
   if (step.kind === "click") {
     return `“${step.target}” is available and can be activated.`;
   }
+  if (step.kind === "press") {
+    return `The page accepts the ${step.key} key.`;
+  }
   if (step.kind === "fill") {
     return `“${step.target}” accepts the value.`;
   }
@@ -130,7 +209,7 @@ export function expectedFor(step: ScriptStep) {
     if (step.value === undefined) {
       return `The form shows “${step.target}” as a field or a value.`;
     }
-    return SECRET_FIELD.test(step.target)
+    return isSecretField(step.target)
       ? `“${step.target}” holds the expected value.`
       : `“${step.target}” is “${step.value}”.`;
   }

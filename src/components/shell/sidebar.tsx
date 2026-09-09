@@ -1,12 +1,19 @@
 "use client";
 
-import { AppWindow, ExternalLink, Globe, Settings } from "lucide-react";
+import { AppWindow, ExternalLink, Globe, Settings, Star } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { DemoProductLink } from "@/components/demo-product-link";
 import { ProbeMark } from "@/components/shell/probe-mark";
-import { backend, IS_TAURI, type AuditSummary, type PlanSummary } from "@/lib/backend";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  backend,
+  IS_TAURI,
+  pinnedFirst,
+  type AuditSummary,
+  type PlanSummary,
+} from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +31,8 @@ export function Sidebar() {
 
   const [audits, setAudits] = useState<AuditSummary[]>([]);
   const [plans, setPlans] = useState<PlanSummary[]>([]);
+  // Until the first load lands, show placeholders instead of "None yet".
+  const [loaded, setLoaded] = useState(false);
 
   // The shell never remounts, so refresh whenever the route changes (a new
   // inspection or playbook always lands on its own URL) and keep polling
@@ -40,6 +49,7 @@ export function Sidebar() {
       if (cancelled) return;
       if (a) setAudits(a);
       if (p) setPlans(p);
+      setLoaded(true);
       const busy = a?.some(
         (audit) =>
           audit.status === "queued" ||
@@ -93,23 +103,26 @@ export function Sidebar() {
       </nav>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1.5 pb-2">
-        <Group title="Inspections" empty="None yet">
-          {audits.slice(0, RECENT_LIMIT).map((audit) => {
-            const row = inspectionRow(audit);
-            return (
-              <RecentLink
-                key={audit.id}
-                href={`/audits?id=${audit.id}`}
-                active={pathname === "/audits" && activeId === audit.id}
-                title={audit.label}
-                mark={row.mark}
-                meta={row.meta}
-                rail={row.rail}
-              />
-            );
-          })}
+        <Group title="Inspections" empty="None yet" loading={!loaded}>
+          {pinnedFirst(audits)
+            .slice(0, RECENT_LIMIT)
+            .map((audit) => {
+              const row = inspectionRow(audit);
+              return (
+                <RecentLink
+                  key={audit.id}
+                  href={`/audits?id=${audit.id}`}
+                  active={pathname === "/audits" && activeId === audit.id}
+                  title={audit.label}
+                  pinned={audit.favorite}
+                  mark={row.mark}
+                  meta={row.meta}
+                  rail={row.rail}
+                />
+              );
+            })}
         </Group>
-        <Group title="Playbooks" empty="None yet">
+        <Group title="Playbooks" empty="None yet" loading={!loaded}>
           {plans.slice(0, RECENT_LIMIT).map((plan) => (
             <RecentLink
               key={plan.id}
@@ -140,10 +153,12 @@ export function Sidebar() {
 function Group({
   title,
   empty,
+  loading = false,
   children,
 }: {
   title: string;
   empty: string;
+  loading?: boolean;
   children: ReactNode[];
 }) {
   return (
@@ -151,7 +166,16 @@ function Group({
       <h2 className="px-2 pb-0.5 pt-1.5 text-[11px] font-medium tracking-[0.06em] text-sidebar-foreground/50 uppercase">
         {title}
       </h2>
-      {children.length === 0 ? (
+      {loading && children.length === 0 ? (
+        <ul aria-busy="true" className="flex flex-col gap-1 px-2 py-1">
+          {[0, 1, 2].map((row) => (
+            <li key={row} className="flex flex-col gap-1 py-0.5">
+              <Skeleton className="h-3 w-4/5 bg-sidebar-accent" />
+              <Skeleton className="h-2.5 w-2/5 bg-sidebar-accent" />
+            </li>
+          ))}
+        </ul>
+      ) : children.length === 0 ? (
         <p className="px-2 py-1 text-[12px] text-sidebar-foreground/45">{empty}</p>
       ) : (
         <ul className="flex flex-col">{children}</ul>
@@ -202,6 +226,7 @@ function RecentLink({
   href,
   active,
   title,
+  pinned = false,
   mark,
   meta,
   rail = "done",
@@ -209,6 +234,7 @@ function RecentLink({
   href: string;
   active: boolean;
   title: string;
+  pinned?: boolean;
   mark: string;
   meta: string;
   rail?: Rail;
@@ -223,7 +249,16 @@ function RecentLink({
           RAIL[rail],
         )}
       >
-        <span className="truncate text-[13px] leading-4">{title}</span>
+        <span className="flex min-w-0 items-center gap-1 text-[13px] leading-4">
+          {pinned ? (
+            <Star
+              aria-label="Favorite"
+              className="size-3 shrink-0 fill-amber-400 text-amber-500"
+              strokeWidth={1.75}
+            />
+          ) : null}
+          <span className="truncate">{title}</span>
+        </span>
         <span className="text-right text-[11px] leading-4 tabular-nums text-sidebar-foreground/55">
           {mark}
         </span>

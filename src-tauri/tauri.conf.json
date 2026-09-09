@@ -7,7 +7,7 @@
     "beforeDevCommand": "npm run tauri:before-dev",
     "beforeBuildCommand": "npm run tauri:before-build",
     "devUrl": "http://127.0.0.1:43148",
-    "frontendDist": "../out"
+    "frontendDist": "../.next-tauri"
   },
   "app": {
     "windows": [

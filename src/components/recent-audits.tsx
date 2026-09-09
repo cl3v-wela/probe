@@ -1,10 +1,12 @@
 "use client";
 
+import { Star } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
+import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate, releaseCopy } from "@/lib/format";
-import { backend, type AuditSummary } from "@/lib/backend";
+import { backend, pinnedFirst, type AuditSummary } from "@/lib/backend";
 
 export function RecentAudits() {
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
@@ -36,7 +38,7 @@ export function RecentAudits() {
   }
 
   if (audits === null) {
-    return <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>;
+    return <SkeletonTable rows={5} columns={5} />;
   }
 
   if (audits.length === 0) {
@@ -67,13 +69,24 @@ function AuditTable({ audits }: { audits: AuditSummary[] }) {
         </tr>
       </thead>
       <tbody>
-        {audits.map((audit) => (
+        {pinnedFirst(audits).map((audit) => (
           <tr
             key={audit.id}
             className="cursor-default"
             onClick={() => router.push(`/audits?id=${audit.id}`)}
           >
-            <td className="font-medium">{audit.label}</td>
+            <td className="font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                {audit.favorite ? (
+                  <Star
+                    aria-label="Favorite"
+                    className="size-3 shrink-0 fill-amber-400 text-amber-500"
+                    strokeWidth={1.75}
+                  />
+                ) : null}
+                {audit.label}
+              </span>
+            </td>
             <td className="text-muted-foreground">
               {audit.status === "completed"
                 ? releaseCopy(audit.releaseCall)

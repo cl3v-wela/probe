@@ -73,6 +73,8 @@ export type Audit = {
   updatedAt: string;
   targetUrl: string;
   label: string;
+  /** Pinned to the top of lists by the user. */
+  favorite?: boolean;
   status: AuditStatus;
   progress: string;
   currentUrl?: string;

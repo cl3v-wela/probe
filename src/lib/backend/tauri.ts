@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
@@ -17,6 +18,7 @@ import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import {
   summarizeAudit,
   summarizePlan,
+  type DraftPhase,
   type DraftStepsInput,
   type ProbeBackend,
   type StartAuditInput,
@@ -82,6 +84,9 @@ export function createTauriBackend(): ProbeBackend {
     renameAudit(id, label) {
       return invoke<Audit>("rename_audit", { id, label });
     },
+    favoriteAudit(id, favorite) {
+      return invoke<Audit>("favorite_audit", { id, favorite });
+    },
     updateAudit(id, input: UpdateAuditInput) {
       return invoke<Audit>("update_audit", {
         id,
@@ -100,8 +105,17 @@ export function createTauriBackend(): ProbeBackend {
     deleteAudit(id) {
       return invoke<void>("delete_audit", { id });
     },
-    draftSteps(input: DraftStepsInput) {
-      return invoke<string>("draft_steps", { input });
+    async draftSteps(input: DraftStepsInput, onPhase) {
+      // Phases arrive as events while the command runs; the invoke resolves
+      // with the finished script.
+      const stop = onPhase
+        ? await listen<DraftPhase>("draft-progress", (event) => onPhase(event.payload))
+        : null;
+      try {
+        return await invoke<string>("draft_steps", { input });
+      } finally {
+        stop?.();
+      }
     },
     async listPlans() {
       const plans = await invoke<DesktopPlan[]>("list_plans");

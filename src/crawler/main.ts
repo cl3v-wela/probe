@@ -84,13 +84,18 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.draft) {
     try {
-      const script = await draftInspectionSteps({
-        url: args.url || "",
-        goal: args.goal || process.env.PROBE_AI_GOAL || "",
-        apiKey: process.env.PROBE_AI_KEY,
-        baseUrl: args.aiBase || process.env.PROBE_AI_BASE,
-        model: args.aiModel || process.env.PROBE_AI_MODEL,
-      });
+      // Phase lines go out first; the shell forwards each as a UI event and
+      // treats the final { script } / { error } line as the result.
+      const script = await draftInspectionSteps(
+        {
+          url: args.url || "",
+          goal: args.goal || process.env.PROBE_AI_GOAL || "",
+          apiKey: process.env.PROBE_AI_KEY,
+          baseUrl: args.aiBase || process.env.PROBE_AI_BASE,
+          model: args.aiModel || process.env.PROBE_AI_MODEL,
+        },
+        (phase) => emit({ phase }),
+      );
       emit({ script });
     } catch (error) {
       emit({ error: error instanceof Error ? error.message : "Could not draft steps" });

@@ -1,6 +1,7 @@
 import {
   auditScript,
   deleteAudit,
+  favoriteAudit,
   getAudit,
   renameAudit,
   updateAudit,
@@ -31,8 +32,12 @@ export async function PATCH(
     targetUrl?: string;
     script?: string;
     headed?: boolean;
+    favorite?: boolean;
   } | null;
   try {
+    if (body && typeof body.favorite === "boolean") {
+      return Response.json(await favoriteAudit(id, body.favorite));
+    }
     if (
       body &&
       (body.targetUrl !== undefined ||

@@ -6,6 +6,8 @@ import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { readAiSettings } from "@/lib/ai/config";
 import { clearAuditForm, loadAuditForm, writeAuditForm } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
+import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
+import { Skeleton } from "./ui/skeleton";
 
 const SCRIPT_HINT = `goto /login
 fill Email you@company.com
@@ -16,7 +18,22 @@ go to Enrollees`;
 
 export function WebAuditForm() {
   return (
-    <Suspense fallback={<div className="probe-chrome shrink-0 border-b border-[var(--rule)] px-3 py-1.5 text-[13px] text-muted-foreground">Loading…</div>}>
+    <Suspense
+      fallback={
+        <div
+          aria-busy="true"
+          className="probe-chrome flex shrink-0 flex-col gap-2 border-b border-[var(--rule)] px-3 py-2"
+        >
+          <div className="flex gap-2">
+            <Skeleton className="h-7 w-40" />
+            <Skeleton className="h-7 flex-1" />
+            <Skeleton className="h-7 w-16" />
+          </div>
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-28 w-full" />
+        </div>
+      }
+    >
       <FormWithUrlError />
     </Suspense>
   );
@@ -39,6 +56,7 @@ function Form({ initialError }: { initialError?: string }) {
   const [error, setError] = useState<string | undefined>(initialError);
   const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
   const [ready, setReady] = useState(false);
+  const drafting = useDraftPhases();
 
   useEffect(() => {
     const draft = loadAuditForm();
@@ -66,21 +84,26 @@ function Form({ initialError }: { initialError?: string }) {
   async function draft() {
     setBusy("draft");
     setError(undefined);
+    drafting.start();
     try {
       const ai = readAiSettings();
-      const next = await backend().draftSteps({
-        url,
-        goal,
-        apiKey: ai.apiKey,
-        baseUrl: ai.baseUrl,
-        model: ai.model,
-      });
+      const next = await backend().draftSteps(
+        {
+          url,
+          goal,
+          apiKey: ai.apiKey,
+          baseUrl: ai.baseUrl,
+          model: ai.model,
+        },
+        drafting.push,
+      );
       setScript(next);
       if (/\bpause\b/i.test(next)) setHeaded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setBusy(null);
+      drafting.clear();
     }
   }
 
@@ -207,20 +230,27 @@ function Form({ initialError }: { initialError?: string }) {
           {busy === "draft" ? "Drafting…" : "Draft steps"}
         </button>
       </div>
+      {busy === "draft" ? (
+        <DraftProgress phases={drafting.phases} className="mt-1.5" />
+      ) : null}
       <label htmlFor="audit-script" className="mt-1.5 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, see, wait, pause. Probe
+        Steps — one per line: goto, go to, click, fill, see, press, wait, pause. Probe
         inspects only the page you finish on.
       </label>
-      <textarea
-        id="audit-script"
-        name="script"
-        form="inspect-form"
-        rows={6}
-        value={script}
-        onChange={(event) => setScript(event.target.value)}
-        placeholder={SCRIPT_HINT}
-        className="mt-1 min-h-28 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
-      />
+      {busy === "draft" ? (
+        <ScriptSkeleton className="mt-1 min-h-28" />
+      ) : (
+        <textarea
+          id="audit-script"
+          name="script"
+          form="inspect-form"
+          rows={6}
+          value={script}
+          onChange={(event) => setScript(event.target.value)}
+          placeholder={SCRIPT_HINT}
+          className="mt-1 min-h-28 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+        />
+      )}
       {error ? (
         <p className="mt-1.5 text-[12px] text-destructive" role="alert">
           {error}

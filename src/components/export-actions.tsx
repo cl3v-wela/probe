@@ -34,9 +34,9 @@ export function useExportReport(kind: "audit" | "plan", id: string) {
       run(() => backend().exportReport(kind, id, format, scope)),
     printPdf: (scope: ExportScope = "full") =>
       run(async () => {
-        const html =
+        const { html, name } =
           kind === "audit" ? await auditHtml(id, scope) : await planHtml(id);
-        await printHtml(html);
+        await printHtml(html, name);
       }),
   };
 }
@@ -104,8 +104,15 @@ export function ExportMenuItems({
   );
 }
 
-function printHtml(html: string) {
+/**
+ * Prints `html` from a hidden iframe. Chromium names the saved PDF after the
+ * top-level document title, not the frame's, so the app title is swapped for
+ * `name` while the dialog is open and restored afterwards.
+ */
+function printHtml(html: string, name: string) {
   return new Promise<void>((resolve, reject) => {
+    const previousTitle = document.title;
+    document.title = name;
     const frame = document.createElement("iframe");
     frame.setAttribute("aria-hidden", "true");
     frame.style.position = "fixed";
@@ -119,12 +126,14 @@ function printHtml(html: string) {
     const doc = frame.contentDocument;
     if (!win || !doc) {
       frame.remove();
+      document.title = previousTitle;
       reject(new Error("Could not open the print preview."));
       return;
     }
     const cleanup = () => {
       win.removeEventListener("afterprint", cleanup);
       frame.remove();
+      if (document.title === name) document.title = previousTitle;
     };
     win.addEventListener("afterprint", cleanup);
     doc.open();
@@ -147,16 +156,24 @@ function printHtml(html: string) {
 async function auditHtml(id: string, scope: ExportScope) {
   const audit = await backend().getAudit(id);
   if (!audit) throw new Error("Inspection not found");
-  const { auditToHtml, collectAuditImages } = await import("@/lib/audit/report");
+  const { auditFileStem, auditToHtml, collectAuditImages } = await import(
+    "@/lib/audit/report"
+  );
   const images = await collectAuditImages(audit, (filename) =>
     backend().readScreenshot(audit.id, filename),
   );
-  return auditToHtml(audit, images, scope, currentPreparedBy());
+  return {
+    html: auditToHtml(audit, images, scope, currentPreparedBy()),
+    name: auditFileStem(audit, scope),
+  };
 }
 
 async function planHtml(id: string) {
   const plan = await backend().getPlan(id);
   if (!plan) throw new Error("Playbook not found");
-  const { planToHtml } = await import("@/lib/plans/report");
-  return planToHtml(plan, currentPreparedBy());
+  const { planFileStem, planToHtml } = await import("@/lib/plans/report");
+  return {
+    html: planToHtml(plan, currentPreparedBy()),
+    name: planFileStem(plan),
+  };
 }

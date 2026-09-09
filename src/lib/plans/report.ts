@@ -1,11 +1,18 @@
 import { APP_CREDIT, APP_NAME } from "../app";
-import { fileSlug, formatReportDate } from "../format";
+import { fileDate, fileSlug, formatReportDate } from "../format";
 import { EXPORT_META, type ExportFormat } from "../export/formats";
 import { preparedBy } from "../operator";
 import type { DesktopPlan } from "./types";
 
+/** File name without extension; also used as the PDF title. */
+export function planFileStem(plan: DesktopPlan) {
+  return ["QA-Test-Plan", fileSlug(plan.appName), fileDate(plan.createdAt)]
+    .filter(Boolean)
+    .join("-");
+}
+
 export function planFileName(plan: DesktopPlan, format: ExportFormat) {
-  return `QA-Test-Plan-${fileSlug(plan.appName)}.${EXPORT_META[format].extension}`;
+  return `${planFileStem(plan)}.${EXPORT_META[format].extension}`;
 }
 
 export function renderPlanExport(

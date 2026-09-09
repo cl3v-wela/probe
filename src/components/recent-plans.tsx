@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
+import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 import { backend, type PlanSummary } from "@/lib/backend";
 
@@ -36,7 +37,7 @@ export function RecentPlans() {
   }
 
   if (plans === null) {
-    return <p className="px-3 py-2 text-[13px] text-muted-foreground">Loading…</p>;
+    return <SkeletonTable rows={4} columns={4} />;
   }
 
   if (plans.length === 0) {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub fn audits_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("audits")
@@ -81,14 +81,77 @@ fn sort_newest_first(items: &mut [Value]) {
     items.sort_by(|a, b| created_at(b).cmp(created_at(a)));
 }
 
+/// A run is alive while its sidecar keeps touching `heartbeat`. Past this
+/// window nobody would ever act on a stop flag, so readers mark the run
+/// stopped themselves. Mirrors DEAD_AFTER_MS in src/lib/audit/store.ts.
+const DEAD_AFTER: Duration = Duration::from_secs(15);
+const ORPHAN_NOTE: &str = "Stopped — Probe was closed while this run was in progress.";
+
+fn is_live_status(status: &str) -> bool {
+    status == "queued" || status == "running" || status == "waiting"
+}
+
+fn audit_status(audit: &Value) -> &str {
+    audit.get("status").and_then(Value::as_str).unwrap_or("")
+}
+
+fn last_seen(dir: &Path) -> Option<SystemTime> {
+    ["heartbeat", "audit.json"]
+        .iter()
+        .filter_map(|name| fs::metadata(dir.join(name)).ok()?.modified().ok())
+        .max()
+}
+
+/// Marks a live audit whose process has stopped reporting as stopped, on disk
+/// and in the returned value. Anything else passes through untouched.
+fn reconcile_dead(dir: &Path, mut audit: Value) -> Value {
+    if !is_live_status(audit_status(&audit)) {
+        return audit;
+    }
+    let Some(seen) = last_seen(dir) else {
+        return audit;
+    };
+    let stale = seen
+        .elapsed()
+        .map(|age| age > DEAD_AFTER)
+        .unwrap_or(false);
+    if !stale {
+        return audit;
+    }
+    audit["status"] = Value::String("stopped".into());
+    audit["progress"] = Value::String(ORPHAN_NOTE.into());
+    if let Some(obj) = audit.as_object_mut() {
+        obj.remove("error");
+    }
+    if let Ok(body) = serde_json::to_string_pretty(&audit) {
+        let _ = fs::write(dir.join("audit.json"), body);
+    }
+    let _ = fs::remove_file(dir.join("stop"));
+    let _ = fs::remove_file(dir.join("continue"));
+    audit
+}
+
+/// The pin lives in its own marker file so a running sidecar, which rewrites
+/// audit.json from memory, cannot clobber it. Mirrors favoriteFile in
+/// src/lib/audit/store.ts.
+fn with_favorite(dir: &Path, mut audit: Value) -> Value {
+    if dir.join("favorite").exists() {
+        audit["favorite"] = Value::Bool(true);
+    } else if let Some(obj) = audit.as_object_mut() {
+        obj.remove("favorite");
+    }
+    audit
+}
+
 pub fn get_audit(data_dir: &Path, id: &str) -> Option<Value> {
     if !is_safe_id(id) {
         return None;
     }
-    let path = audits_dir(data_dir).join(id).join("audit.json");
+    let dir = audits_dir(data_dir).join(id);
+    let path = dir.join("audit.json");
     for attempt in 0..4 {
         if let Some(value) = read_json(&path) {
-            return Some(value);
+            return Some(reconcile_dead(&dir, with_favorite(&dir, value)));
         }
         if attempt < 3 {
             thread::sleep(Duration::from_millis(40));
@@ -103,10 +166,30 @@ pub fn list_audits(data_dir: &Path) -> Vec<Value> {
     };
     let mut audits: Vec<Value> = entries
         .flatten()
-        .filter_map(|entry| read_json(&entry.path().join("audit.json")))
+        .filter_map(|entry| {
+            let dir = entry.path();
+            read_json(&dir.join("audit.json"))
+                .map(|audit| reconcile_dead(&dir, with_favorite(&dir, audit)))
+        })
         .collect();
     sort_newest_first(&mut audits);
     audits
+}
+
+/// Allowed while a run is live; it only touches the marker, not the run.
+pub fn favorite_audit(data_dir: &Path, id: &str, favorite: bool) -> Result<Value, String> {
+    if !is_safe_id(id) {
+        return Err("Inspection not found".into());
+    }
+    let dir = audits_dir(data_dir).join(id);
+    let audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    let marker = dir.join("favorite");
+    if favorite {
+        fs::write(&marker, "1").map_err(|e| e.to_string())?;
+    } else {
+        let _ = fs::remove_file(&marker);
+    }
+    Ok(with_favorite(&dir, audit))
 }
 
 pub fn get_plan(data_dir: &Path, id: &str) -> Option<Value> {
@@ -162,8 +245,11 @@ pub fn request_stop(data_dir: &Path, id: &str) -> Result<(), String> {
         return Err("Invalid audit id".into());
     }
     let dir = audits_dir(data_dir).join(id);
-    if !dir.join("audit.json").is_file() {
-        return Err("Audit not found".into());
+    // get_audit marks a dead run stopped on the way through; then there is
+    // nothing left to signal and the flag would only confuse a future rerun.
+    let audit = get_audit(data_dir, id).ok_or("Audit not found")?;
+    if !is_live_status(audit_status(&audit)) {
+        return Ok(());
     }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("stop"), "1").map_err(|e| e.to_string())

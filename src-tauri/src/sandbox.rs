@@ -25,7 +25,9 @@ mod embedded {
     use std::net::TcpListener;
     use tiny_http::{Header, Response, Server, StatusCode};
 
-    static SITE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../out");
+    // Next writes the export into `distDir` (.next-tauri), not `out`, when
+    // output is "export". Must match build.frontendDist in tauri.conf.json.
+    static SITE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../.next-tauri");
 
     pub fn start() -> Result<String, String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;

@@ -15,3 +15,4 @@ export function backend(): ProbeBackend {
 }
 
 export type * from "./types";
+export { pinnedFirst } from "./types";

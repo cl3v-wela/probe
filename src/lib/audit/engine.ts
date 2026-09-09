@@ -14,11 +14,13 @@ import type { StepOutcome } from "./script";
 import {
   AuditStopped,
   consumeContinue,
-  getAudit,
+  HEARTBEAT_MS,
+  readAudit,
   readRawSteps,
   saveAudit,
   screenshotPath,
   throwIfStopped,
+  touchHeartbeat,
 } from "./store";
 import type { AcceptanceCriterion, Audit, Finding, PageResult } from "./types";
 
@@ -26,7 +28,7 @@ const PAGE_TIMEOUT_MS = 20_000;
 const PAUSE_TIMEOUT_MS = 15 * 60 * 1000;
 
 export async function runAudit(id: string): Promise<Audit> {
-  const existing = await getAudit(id);
+  const existing = await readAudit(id);
   if (!existing) {
     throw new Error(`Audit ${id} not found`);
   }
@@ -37,6 +39,10 @@ export async function runAudit(id: string): Promise<Audit> {
   existing.findings = [];
   existing.pages = [];
   await saveAudit(existing);
+  // Proves this process is still alive so readers can tell a paused run from
+  // one whose process died. Stopped in the finally below.
+  await touchHeartbeat(id);
+  const heartbeat = setInterval(() => void touchHeartbeat(id), HEARTBEAT_MS);
 
   const rawScript = await readRawSteps(id);
   const steps = rawScript ? parseScript(rawScript) : [];
@@ -48,8 +54,12 @@ export async function runAudit(id: string): Promise<Audit> {
     browser = await launchBrowser(headed);
     await throwIfStopped(id);
     const startUrl = new URL(existing.targetUrl);
+    // A fixed viewport in a headed window is emulated, and Chromium re-applies
+    // that emulation on every fresh document, so the content visibly snaps
+    // between the window size and 1280×800. Headed runs size the window once
+    // at launch instead and let it be the viewport.
     const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
+      viewport: headed ? null : { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
     });
     const page = await context.newPage();
@@ -111,6 +121,8 @@ export async function runAudit(id: string): Promise<Audit> {
 
     const scripted = steps.length > 0;
     if (scripted) {
+      existing.progress = "Steps finished — inspecting the final page";
+      await saveAudit(existing);
       await settleScriptView(page, steps);
     }
     const here = page.url() || startUrl.href;
@@ -199,6 +211,7 @@ export async function runAudit(id: string): Promise<Audit> {
     await saveAudit(existing);
     return existing;
   } finally {
+    clearInterval(heartbeat);
     await browser?.close().catch(() => undefined);
   }
 }
@@ -251,6 +264,11 @@ function criteriaFrom(outcomes: StepOutcome[]): AcceptanceCriterion[] {
  */
 async function launchBrowser(headed: boolean): Promise<Browser> {
   const args = ["--no-sandbox", "--disable-dev-shm-usage"];
+  if (headed) {
+    // Outer window size; the toolbar and tab strip take the rest, leaving a
+    // content area close to the 1280×800 headless viewport.
+    args.push("--window-size=1296,890");
+  }
   const launch = { headless: !headed, args, slowMo: headed ? 80 : 0 };
   const explicit = process.env.PROBE_BROWSER_PATH;
   if (explicit) {
@@ -448,9 +466,6 @@ async function inspectPage(
   let screenshotDesktop: string | null = null;
   let screenshotMobile: string | null = null;
   try {
-    if (!options.stay) {
-      await page.setViewportSize({ width: 1280, height: 800 });
-    }
     await options.beforeShot?.();
     await page.screenshot({
       path: screenshotPath(audit.id, desktopName),
