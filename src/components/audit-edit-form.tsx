@@ -29,12 +29,14 @@ export function AuditEditForm({
   const [url, setUrl] = useState(audit.targetUrl);
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState(audit.script ?? "");
-  const [headed, setHeaded] = useState(Boolean(audit.headed));
+  // A separate window is a per-run choice, not carried over: runs recorded
+  // before the live panel existed all have headed=true forced on them.
+  const [headed, setHeaded] = useState(false);
   const [busy, setBusy] = useState<"save" | "run" | "draft" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const drafting = useDraftPhases();
   const [baseline, setBaseline] = useState(() =>
-    formKey(audit.label, audit.targetUrl, "", audit.script ?? "", Boolean(audit.headed)),
+    formKey(audit.label, audit.targetUrl, "", audit.script ?? "", false),
   );
 
   useEffect(() => {
@@ -44,13 +46,13 @@ export function AuditEditForm({
       .then((raw) => {
         if (cancelled) return;
         setScript(raw);
-        setBaseline(formKey(audit.label, audit.targetUrl, "", raw, Boolean(audit.headed)));
+        setBaseline(formKey(audit.label, audit.targetUrl, "", raw, false));
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [audit.id, audit.label, audit.targetUrl, audit.headed]);
+  }, [audit.id, audit.label, audit.targetUrl]);
 
   const dirty = formKey(name, url, goal, script, headed) !== baseline;
 
@@ -92,7 +94,7 @@ export function AuditEditForm({
         maxPages: audit.maxPages,
         interact: audit.interact,
         script,
-        headed: headed || Boolean(script.trim()),
+        headed,
       });
       router.push(`/audits?id=${next.id}`);
     } catch (caught) {
@@ -118,7 +120,6 @@ export function AuditEditForm({
         drafting.push,
       );
       setScript(next);
-      if (/\bpause\b/i.test(next)) setHeaded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -159,7 +160,7 @@ export function AuditEditForm({
           disabled={busy !== null}
           className="size-3.5 accent-[var(--seal)]"
         />
-        Show the browser while Probe runs
+        Also open a separate Chromium window (the run shows live in Probe either way)
       </label>
       <div className="mt-2 flex gap-2">
         <textarea

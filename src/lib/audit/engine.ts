@@ -1,13 +1,13 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { analyzeAudit, findingFromDom } from "./analyzer";
 import { collectDomIssues } from "./dom-scan";
+import { startLiveView, type LiveView } from "./live";
 import { probeForms, probeSave } from "./probes";
 import {
   describeStep,
   expectedFor,
   parseScript,
   runScript,
-  scriptNeedsPause,
   settleScriptView,
 } from "./script";
 import type { StepOutcome } from "./script";
@@ -46,12 +46,15 @@ export async function runAudit(id: string): Promise<Audit> {
 
   const rawScript = await readRawSteps(id);
   const steps = rawScript ? parseScript(rawScript) : [];
-  const headed = Boolean(existing.headed) || steps.length > 0 || scriptNeedsPause(steps);
+  // Scripted runs, pauses included, show up in the app's live panel, which
+  // also takes input; a separate Chromium window is only opened on request.
+  const headed = Boolean(existing.headed);
 
   let browser: Browser | undefined;
+  let live: LiveView | null = null;
   try {
     await throwIfStopped(id);
-    browser = await launchBrowser(headed);
+    browser = await launchBrowser(headed, steps.length > 0);
     await throwIfStopped(id);
     const startUrl = new URL(existing.targetUrl);
     // A fixed viewport in a headed window is emulated, and Chromium re-applies
@@ -64,6 +67,9 @@ export async function runAudit(id: string): Promise<Audit> {
     });
     const page = await context.newPage();
     const runtime = attachRuntime(page);
+    // Mirrors the browser into the app while the run is live; optional.
+    live = await startLiveView(page).catch(() => null);
+    existing.liveUrl = live?.url;
 
     existing.progress = `Opening ${shortPath(startUrl.href)}`;
     existing.currentUrl = startUrl.href;
@@ -179,6 +185,7 @@ export async function runAudit(id: string): Promise<Audit> {
     }
 
     existing.durationMs = Date.now() - started;
+    existing.liveUrl = undefined;
     existing.progress = "Writing report";
     existing.findings = dedupeFindings(existing.findings);
     const analyzed = analyzeAudit(existing);
@@ -189,6 +196,7 @@ export async function runAudit(id: string): Promise<Audit> {
     return existing;
   } catch (error) {
     existing.durationMs = Date.now() - started;
+    existing.liveUrl = undefined;
     if (error instanceof AuditStopped) {
       if (existing.pages.length > 0 || existing.findings.length > 0) {
         existing.findings = dedupeFindings(existing.findings);
@@ -212,6 +220,7 @@ export async function runAudit(id: string): Promise<Audit> {
     return existing;
   } finally {
     clearInterval(heartbeat);
+    await live?.stop().catch(() => undefined);
     await browser?.close().catch(() => undefined);
   }
 }
@@ -262,14 +271,16 @@ function criteriaFrom(outcomes: StepOutcome[]): AcceptanceCriterion[] {
  * - "auto": try chrome, then msedge, then the bundled Chromium (desktop app)
  * PROBE_BROWSER_PATH overrides everything with an explicit executable.
  */
-async function launchBrowser(headed: boolean): Promise<Browser> {
+async function launchBrowser(headed: boolean, watched: boolean): Promise<Browser> {
   const args = ["--no-sandbox", "--disable-dev-shm-usage"];
   if (headed) {
     // Outer window size; the toolbar and tab strip take the rest, leaving a
     // content area close to the 1280×800 headless viewport.
     args.push("--window-size=1296,890");
   }
-  const launch = { headless: !headed, args, slowMo: headed ? 80 : 0 };
+  // Scripted runs are watched, in the window or the live panel, so pace the
+  // steps enough to follow; crawls run flat out.
+  const launch = { headless: !headed, args, slowMo: headed || watched ? 80 : 0 };
   const explicit = process.env.PROBE_BROWSER_PATH;
   if (explicit) {
     return chromium.launch({ ...launch, executablePath: explicit });

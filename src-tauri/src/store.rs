@@ -122,6 +122,7 @@ fn reconcile_dead(dir: &Path, mut audit: Value) -> Value {
     audit["progress"] = Value::String(ORPHAN_NOTE.into());
     if let Some(obj) = audit.as_object_mut() {
         obj.remove("error");
+        obj.remove("liveUrl");
     }
     if let Ok(body) = serde_json::to_string_pretty(&audit) {
         let _ = fs::write(dir.join("audit.json"), body);

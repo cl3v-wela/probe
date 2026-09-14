@@ -205,7 +205,8 @@ async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, St
             .and_then(Value::as_str)
             .map(str::to_string),
         script,
-        headed: previous.get("headed").and_then(Value::as_bool),
+        // Not carried over: older scripted runs had the window forced on.
+        headed: None,
     };
 
     let node = crawler::find_node().ok_or(crawler::NODE_MISSING)?;

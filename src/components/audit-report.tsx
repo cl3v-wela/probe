@@ -273,8 +273,10 @@ function LiveRun({ audit }: { audit: Audit }) {
         <p className="mt-1.5 text-[13px]">{audit.progress}</p>
         {waiting ? (
           <p className="mt-1 text-[12px] text-muted-foreground">
-            A Chromium window is open. Finish password and OTP there, then press
-            Continue. Probe does not read your phone or authenticator.
+            {audit.liveUrl
+              ? "Finish password and OTP in the live browser below, then press Continue."
+              : "A Chromium window is open. Finish password and OTP there, then press Continue."}{" "}
+            Probe does not read your phone or authenticator.
           </p>
         ) : null}
         {stuckOnLogin ? (
@@ -284,6 +286,7 @@ function LiveRun({ audit }: { audit: Audit }) {
           </p>
         ) : null}
       </div>
+      {audit.liveUrl ? <LiveBrowser url={audit.liveUrl} waiting={waiting} /> : null}
       {criteria.length ? (
         <ol className="divide-y divide-[var(--rule)]">
           {criteria.map((item, index) => (
@@ -323,6 +326,210 @@ function LiveRun({ audit }: { audit: Audit }) {
       ) : null}
     </div>
   );
+}
+
+/**
+ * The inspection browser, mirrored and driven. `url` is an MJPEG stream served
+ * by the run itself, so a plain <img> plays it. Pointer and key events on the
+ * panel are posted back to the same server, which replays them in the page.
+ */
+function LiveBrowser({ url, waiting }: { url: string; waiting: boolean }) {
+  const [open, setOpen] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const send = useLiveInput(url.replace("/stream/", "/input/"));
+
+  // Where on the page a point over the image lands, as fractions. The image
+  // is letterboxed inside its box, so bars around it are clamped to the edge.
+  const place = (event: { clientX: number; clientY: number }) => {
+    const img = image.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+    const box = img.getBoundingClientRect();
+    const scale = Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight);
+    const width = img.naturalWidth * scale;
+    const height = img.naturalHeight * scale;
+    const left = box.left + (box.width - width) / 2;
+    const top = box.top + (box.height - height) / 2;
+    return {
+      x: Math.min(Math.max((event.clientX - left) / width, 0), 1),
+      y: Math.min(Math.max((event.clientY - top) / height, 0), 1),
+    };
+  };
+
+  const button = (n: number): "left" | "middle" | "right" =>
+    n === 1 ? "middle" : n === 2 ? "right" : "left";
+
+  // Wheel needs a non-passive listener to keep the app itself from scrolling.
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || !open || failed) return;
+    const onWheel = (event: WheelEvent) => {
+      const p = place(event);
+      if (!p) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      send({ t: "wheel", ...p, dx: event.deltaX * unit, dy: event.deltaY * unit }, true);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+    // `place` and `send` are stable for the lifetime of the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, failed]);
+
+  return (
+    <div className="border-b border-[var(--rule)]">
+      <div className="flex items-center justify-between px-3 py-1">
+        <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 rounded-full",
+              failed ? "bg-muted-foreground/40" : "bg-[var(--seal)]",
+            )}
+          />
+          Live browser
+          {!failed && open ? (
+            <span className="font-normal normal-case tracking-normal">
+              {focused
+                ? "— keys go to the page"
+                : waiting
+                  ? "— click the page to type into it"
+                  : "— click to interact"}
+            </span>
+          ) : null}
+        </span>
+        <button
+          type="button"
+          className="text-[12px] text-muted-foreground underline-offset-2 hover:underline"
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? "Hide" : "Show"}
+        </button>
+      </div>
+      {open ? (
+        failed ? (
+          <p className="px-3 pb-2 text-[12px] text-muted-foreground">
+            The live view could not connect. It is only reachable on the machine
+            running the inspection; the run itself is unaffected.
+          </p>
+        ) : (
+          <div
+            ref={frame}
+            tabIndex={0}
+            role="application"
+            aria-label="Live inspection browser. Clicks and keys are sent to the page."
+            className={cn(
+              "select-none bg-neutral-900 outline-none",
+              focused && "ring-2 ring-inset ring-[var(--seal)]",
+            )}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onContextMenu={(event) => event.preventDefault()}
+            onPointerMove={(event) => {
+              const p = place(event);
+              if (p) send({ t: "move", ...p });
+            }}
+            onPointerDown={(event) => {
+              const p = place(event);
+              if (!p) return;
+              frame.current?.focus();
+              frame.current?.setPointerCapture(event.pointerId);
+              send({ t: "down", ...p, button: button(event.button), clicks: event.detail || 1 }, true);
+            }}
+            onPointerUp={(event) => {
+              const p = place(event);
+              if (!p) return;
+              send({ t: "up", ...p, button: button(event.button), clicks: event.detail || 1 }, true);
+            }}
+            onKeyDown={(event) => {
+              if (passThroughKey(event)) return;
+              event.preventDefault();
+              send({ t: "keydown", key: event.key }, true);
+            }}
+            onKeyUp={(event) => {
+              if (passThroughKey(event)) return;
+              event.preventDefault();
+              send({ t: "keyup", key: event.key }, true);
+            }}
+            onPaste={(event) => {
+              // The headless browser has no clipboard of its own, so paste is
+              // carried over as text rather than as Ctrl+V.
+              event.preventDefault();
+              const text = event.clipboardData.getData("text/plain");
+              if (text) send({ t: "text", text }, true);
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              ref={image}
+              src={url}
+              alt="Live view of the inspection browser"
+              draggable={false}
+              className="mx-auto block max-h-[60vh] w-full cursor-default object-contain"
+              onError={() => setFailed(true)}
+            />
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+/** Keys the app keeps: function keys, and paste, which arrives as text instead. */
+function passThroughKey(event: { key: string; ctrlKey: boolean; metaKey: boolean }) {
+  if (/^F\d{1,2}$/.test(event.key)) return true;
+  return (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v";
+}
+
+type LiveInput =
+  | { t: "move"; x: number; y: number }
+  | { t: "down" | "up"; x: number; y: number; button: "left" | "middle" | "right"; clicks: number }
+  | { t: "wheel"; x: number; y: number; dx: number; dy: number }
+  | { t: "keydown" | "keyup"; key: string }
+  | { t: "text"; text: string };
+
+/**
+ * Posts panel input to the run. Moves are batched per animation frame so a
+ * sweeping pointer does not become hundreds of requests; clicks and keys
+ * flush at once so they do not wait behind a move.
+ */
+function useLiveInput(inputUrl: string) {
+  const pending = useRef<LiveInput[]>([]);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const flush = () => {
+    timer.current = null;
+    const batch = pending.current;
+    if (!batch.length) return;
+    pending.current = [];
+    fetch(inputUrl, {
+      method: "POST",
+      // text/plain keeps this a simple request: no CORS preflight per batch.
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(batch),
+      keepalive: true,
+    }).catch(() => undefined);
+  };
+
+  return (event: LiveInput, now = false) => {
+    const last = pending.current[pending.current.length - 1];
+    if (event.t === "move" && last?.t === "move") pending.current[pending.current.length - 1] = event;
+    else pending.current.push(event);
+    if (now) {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      flush();
+    } else if (timer.current === null) {
+      timer.current = window.setTimeout(flush, 16);
+    }
+  };
 }
 
 function livePercent(audit: Audit, finished: number, current: boolean) {

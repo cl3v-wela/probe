@@ -21,7 +21,7 @@ export async function POST(
       maxPages: previous.maxPages,
       interact: previous.interact,
       script: await scriptForRerun(id),
-      headed: previous.headed,
+      // Not carried over: older scripted runs had the window forced on.
     });
     void runAudit(audit.id);
     return Response.json(audit);

@@ -31,12 +31,10 @@ pub struct DraftStepsInput {
     pub model: Option<String>,
 }
 
+/// A separate Chromium window is opt-in; scripted runs, pauses included,
+/// stream into the app's live panel instead.
 fn headed_run(input: &StartAuditInput) -> bool {
     input.headed.unwrap_or(false)
-        || input
-            .script
-            .as_deref()
-            .is_some_and(|script| !script.trim().is_empty())
 }
 
 pub const NODE_MISSING: &str = "Node.js was not found. Probe's inspector runs on Node.js 18 or newer: install it from nodejs.org, or set PROBE_NODE to the path of the node executable.";

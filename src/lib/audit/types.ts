@@ -78,6 +78,8 @@ export type Audit = {
   status: AuditStatus;
   progress: string;
   currentUrl?: string;
+  /** MJPEG stream of the inspection browser; present only while the run is live. */
+  liveUrl?: string;
   error?: string;
   maxPages: number;
   interact: boolean;

@@ -11,7 +11,7 @@ import {
 import path from "node:path";
 import type { Audit, CreateAuditInput, UpdateAuditInput } from "./types";
 import { dataRoot } from "../data-dir";
-import { parseScript, redactScript, scriptNeedsPause } from "./script-lang";
+import { parseScript, redactScript } from "./script-lang";
 
 const ROOT = path.join(dataRoot(), "audits");
 
@@ -31,8 +31,9 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const rawScript = input.script?.trim() || "";
-  const steps = rawScript ? parseScript(rawScript) : [];
-  const headed = Boolean(input.headed) || steps.length > 0 || scriptNeedsPause(steps);
+  if (rawScript) parseScript(rawScript); // Reject bad scripts before anything is written.
+  // Scripted runs stream into the app's live panel; a window is opt-in.
+  const headed = Boolean(input.headed);
   const audit: Audit = {
     id,
     createdAt: now,
@@ -135,6 +136,7 @@ async function reconcileDead(audit: Audit): Promise<Audit> {
   audit.status = "stopped";
   audit.progress = ORPHAN_NOTE;
   audit.error = undefined;
+  audit.liveUrl = undefined;
   await saveAudit(audit);
   await Promise.all([
     unlink(stopFile(audit.id)).catch(() => undefined),

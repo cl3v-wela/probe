@@ -53,7 +53,7 @@ function Form({ initialError }: { initialError?: string }) {
   const [url, setUrl] = useState("");
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState("");
-  const [headed, setHeaded] = useState(true);
+  const [headed, setHeaded] = useState(false);
   const [error, setError] = useState<string | undefined>(initialError);
   const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
   const [ready, setReady] = useState(false);
@@ -99,7 +99,6 @@ function Form({ initialError }: { initialError?: string }) {
         drafting.push,
       );
       setScript(next);
-      if (/\bpause\b/i.test(next)) setHeaded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -120,7 +119,7 @@ function Form({ initialError }: { initialError?: string }) {
         maxPages: 4,
         interact: true,
         script: source === "url" ? script : undefined,
-        headed: source === "url" ? headed || Boolean(script.trim()) : false,
+        headed: source === "url" ? headed : false,
       });
       clearAuditForm();
       setName("");
@@ -200,7 +199,7 @@ function Form({ initialError }: { initialError?: string }) {
           onChange={(event) => setHeaded(event.target.checked)}
           className="size-3.5 accent-[var(--seal)]"
         />
-        Show the browser while Probe runs
+        Also open a separate Chromium window (the run shows live in Probe either way)
       </label>
       <div className="mt-1.5 flex items-center justify-between gap-2">
         <label htmlFor="audit-goal" className="text-[12px] text-muted-foreground">
