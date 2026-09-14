@@ -7,6 +7,7 @@ import { readAiSettings } from "@/lib/ai/config";
 import { clearAuditForm, loadAuditForm, writeAuditForm } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
+import { StepLegend } from "./step-legend";
 import { Skeleton } from "./ui/skeleton";
 
 const SCRIPT_HINT = `goto /login
@@ -234,8 +235,7 @@ function Form({ initialError }: { initialError?: string }) {
         <DraftProgress phases={drafting.phases} className="mt-1.5" />
       ) : null}
       <label htmlFor="audit-script" className="mt-1.5 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, see, press, wait, pause. Probe
-        inspects only the page you finish on.
+        Steps — one per line. Probe inspects only the page you finish on.
       </label>
       {busy === "draft" ? (
         <ScriptSkeleton className="mt-1 min-h-28" />
@@ -251,6 +251,7 @@ function Form({ initialError }: { initialError?: string }) {
           className="mt-1 min-h-28 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
         />
       )}
+      <StepLegend className="mt-1.5" />
       {error ? (
         <p className="mt-1.5 text-[12px] text-destructive" role="alert">
           {error}

@@ -3,9 +3,57 @@ export type ScriptStep =
   | { kind: "click"; target: string }
   | { kind: "fill"; target: string; value: string }
   | { kind: "wait"; ms?: number; text?: string }
-  | { kind: "see"; target: string; value?: string }
+  /** `exact` demands the whole value match; `is` alone accepts a contained match. */
+  | { kind: "see"; target: string; value?: string; exact?: boolean }
   | { kind: "press"; key: string }
+  /** Reads a field (or `url` / `title`) and keeps it as `{name}` for later steps. */
+  | { kind: "remember"; target: string; name: string }
   | { kind: "pause" };
+
+const NAME_PATTERN = /^[A-Za-z_][\w-]*$/;
+const PLACEHOLDER = /\{([A-Za-z_][\w-]*)\}/g;
+
+/** Names referenced as `{name}` in a string. */
+export function placeholdersIn(text: string): string[] {
+  return [...text.matchAll(PLACEHOLDER)].map((match) => match[1]);
+}
+
+/** Every string argument of a step that may contain `{name}`. */
+export function stepTexts(step: ScriptStep): string[] {
+  switch (step.kind) {
+    case "goto":
+    case "click":
+      return [step.target];
+    case "fill":
+      return [step.target, step.value];
+    case "see":
+      return step.value === undefined ? [step.target] : [step.target, step.value];
+    case "wait":
+      return step.text === undefined ? [] : [step.text];
+    case "press":
+      return [step.key];
+    case "remember":
+      return [step.target];
+    case "pause":
+      return [];
+  }
+}
+
+/** Replaces `{name}` with remembered values; unknown names throw. */
+export function substitute(text: string, lookup: (name: string) => string | undefined) {
+  return text.replace(PLACEHOLDER, (_, name: string) => {
+    const value = lookup(name);
+    if (value === undefined) {
+      throw new Error(`{${name}} was never remembered. Add remember <field> as ${name} on an earlier line.`);
+    }
+    return value;
+  });
+}
+
+/** True for the pseudo-fields `remember` reads from the page itself. */
+export function isPageProperty(target: string): target is "url" | "title" {
+  return target === "url" || target === "title";
+}
 
 const KEY_ALIASES: Record<string, string> = {
   esc: "Escape",
@@ -74,6 +122,22 @@ export function isSecretField(target: string) {
 
 export function parseScript(source: string): ScriptStep[] {
   const steps: ScriptStep[] = [];
+  // Names remembered so far, so a `{name}` used too early fails at parse
+  // time with the line number rather than mid-run.
+  const known = new Set<string>();
+  const push = (step: ScriptStep, where: string) => {
+    for (const text of stepTexts(step)) {
+      for (const name of placeholdersIn(text)) {
+        if (!known.has(name)) {
+          throw new Error(
+            `${where}: {${name}} is used before it is remembered. Add remember <field> as ${name} on an earlier line.`,
+          );
+        }
+      }
+    }
+    if (step.kind === "remember") known.add(step.name);
+    steps.push(step);
+  };
   const lines = source.split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index].trim();
@@ -83,10 +147,12 @@ export function parseScript(source: string): ScriptStep[] {
     if (go) {
       const target = go[2].trim();
       if (!target) throw new Error(`${where}: ${go[1]} needs a page or name.`);
-      steps.push(
-        isAddress(target)
+      // `goto {doc}` is an address once the remembered URL is filled in.
+      push(
+        isAddress(target) || /^\{[A-Za-z_][\w-]*\}/.test(target)
           ? { kind: "goto", target }
           : { kind: "click", target: takeLabel(target) },
+        where,
       );
       continue;
     }
@@ -95,7 +161,7 @@ export function parseScript(source: string): ScriptStep[] {
     const verb = match[1].toLowerCase();
     const rest = (match[2] ?? "").trim();
     if (verb === "pause") {
-      steps.push({ kind: "pause" });
+      push({ kind: "pause" }, where);
       continue;
     }
     if (
@@ -103,35 +169,40 @@ export function parseScript(source: string): ScriptStep[] {
       verb !== "fill" &&
       verb !== "wait" &&
       verb !== "see" &&
-      verb !== "press"
+      verb !== "press" &&
+      verb !== "remember"
     ) {
       throw new Error(
-        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, press, wait, or pause.`,
+        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, remember, press, wait, or pause.`,
       );
     }
     if (!rest) {
       throw new Error(`${where}: ${verb} needs an argument.`);
     }
+    if (verb === "remember") {
+      push(parseRemember(rest, where), where);
+      continue;
+    }
     if (verb === "press") {
       const key = normalizeKey(takeLabel(rest));
       if (!key) throw new Error(`${where}: press needs a key, like press Escape.`);
-      steps.push({ kind: "press", key });
+      push({ kind: "press", key }, where);
       continue;
     }
     if (verb === "click") {
-      steps.push({ kind: "click", target: takeLabel(rest) });
+      push({ kind: "click", target: takeLabel(rest) }, where);
       continue;
     }
     if (verb === "see") {
-      steps.push(parseSee(rest, where));
+      push(parseSee(rest, where), where);
       continue;
     }
     if (verb === "wait") {
       const ms = Number(rest);
       if (Number.isFinite(ms) && ms >= 0) {
-        steps.push({ kind: "wait", ms: Math.min(ms, 30_000) });
+        push({ kind: "wait", ms: Math.min(ms, 30_000) }, where);
       } else {
-        steps.push({ kind: "wait", text: takeLabel(rest) });
+        push({ kind: "wait", text: takeLabel(rest) }, where);
       }
       continue;
     }
@@ -139,9 +210,33 @@ export function parseScript(source: string): ScriptStep[] {
     if (!field) {
       throw new Error(`${where}: fill needs a field and a value.`);
     }
-    steps.push({ kind: "fill", target: field.target, value: field.value });
+    push({ kind: "fill", target: field.target, value: field.value }, where);
   }
   return steps;
+}
+
+/** `remember Student Name as name`, `remember "Mobile No" as phone`, `remember url as doc`. */
+function parseRemember(
+  rest: string,
+  where: string,
+): Extract<ScriptStep, { kind: "remember" }> {
+  const match = rest.match(/^([\s\S]+?)\s+as\s+(\S+)$/i);
+  if (!match) {
+    throw new Error(
+      `${where}: remember needs a field and a name, like remember "Student Name" as name.`,
+    );
+  }
+  const raw = takeLabel(match[1]);
+  const name = match[2];
+  if (!raw) throw new Error(`${where}: remember needs a field to read.`);
+  if (!NAME_PATTERN.test(name)) {
+    throw new Error(
+      `${where}: “${name}” is not a valid name. Use letters, digits, _ or - (remember … as doc_name).`,
+    );
+  }
+  const lowered = raw.toLowerCase();
+  const target = isPageProperty(lowered) ? lowered : raw;
+  return { kind: "remember", target, name };
 }
 
 export function redactScript(source: string): string {
@@ -174,6 +269,9 @@ export function describeStep(step: ScriptStep) {
   if (step.kind === "goto") return `goto ${step.target}`;
   if (step.kind === "click") return `click ${step.target}`;
   if (step.kind === "press") return `press ${step.key}`;
+  if (step.kind === "remember") {
+    return `remember ${quoteIfNeeded(step.target)} as ${step.name}`;
+  }
   if (step.kind === "fill") {
     return isSecretField(step.target)
       ? `fill ${step.target} [redacted]`
@@ -181,9 +279,10 @@ export function describeStep(step: ScriptStep) {
   }
   if (step.kind === "see") {
     if (step.value === undefined) return `see ${step.target}`;
+    const word = step.exact ? "equals" : "is";
     return isSecretField(step.target)
-      ? `see ${step.target} is [redacted]`
-      : `see ${step.target} is ${step.value}`;
+      ? `see ${step.target} ${word} [redacted]`
+      : `see ${step.target} ${word} ${step.value}`;
   }
   if (step.ms !== undefined) return `wait ${step.ms}ms`;
   return `wait “${step.text}”`;
@@ -202,6 +301,11 @@ export function expectedFor(step: ScriptStep) {
   if (step.kind === "press") {
     return `The page accepts the ${step.key} key.`;
   }
+  if (step.kind === "remember") {
+    if (step.target === "url") return `The current address is kept as {${step.name}}.`;
+    if (step.target === "title") return `The page title is kept as {${step.name}}.`;
+    return `“${step.target}” has a value, kept as {${step.name}}.`;
+  }
   if (step.kind === "fill") {
     return `“${step.target}” accepts the value.`;
   }
@@ -209,8 +313,9 @@ export function expectedFor(step: ScriptStep) {
     if (step.value === undefined) {
       return `The form shows “${step.target}” as a field or a value.`;
     }
-    return isSecretField(step.target)
-      ? `“${step.target}” holds the expected value.`
+    if (isSecretField(step.target)) return `“${step.target}” holds the expected value.`;
+    return step.exact
+      ? `“${step.target}” is exactly “${step.value}”.`
       : `“${step.target}” is “${step.value}”.`;
   }
   if (step.ms !== undefined) {
@@ -219,16 +324,23 @@ export function expectedFor(step: ScriptStep) {
   return `“${step.text}” is visible.`;
 }
 
-/** `see AI Model is deepseek-chat` or `see "AI Model" deepseek-chat`. */
+/**
+ * `see AI Model is deepseek-chat`, `see "AI Model" deepseek-chat`, or
+ * `see "OTP Issuer Name" equals {school}`. `is` passes when the shown value
+ * contains the expected text; `equals` / `==` needs the whole value. A bare
+ * `{name}` after `is` is also exact, since both sides are then real data.
+ */
 function parseSee(rest: string, where: string): Extract<ScriptStep, { kind: "see" }> {
-  const compared = rest.match(/^([\s\S]+?)\s+(?:=|is)\s+([\s\S]+)$/i);
+  const compared = rest.match(/^([\s\S]+?)\s+(==|=|is|equals)\s+([\s\S]+)$/i);
   if (compared) {
     const target = takeLabel(compared[1]);
-    const value = unquote(compared[2]);
+    const value = unquote(compared[3]);
     if (!target || !value) {
       throw new Error(`${where}: see needs a field, or a field and a value.`);
     }
-    return { kind: "see", target, value };
+    const word = compared[2].toLowerCase();
+    const exact = word === "==" || word === "equals" || /^\{[A-Za-z_][\w-]*\}$/.test(value);
+    return exact ? { kind: "see", target, value, exact } : { kind: "see", target, value };
   }
   if (rest.startsWith('"')) {
     const { token, rest: after } = takeToken(rest);

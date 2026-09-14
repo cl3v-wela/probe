@@ -7,6 +7,7 @@ import type { Audit } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
 import { useToast } from "@/components/shell/toast";
 import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
+import { StepLegend } from "./step-legend";
 
 const SCRIPT_HINT = `goto /login
 fill Email you@company.com
@@ -182,7 +183,7 @@ export function AuditEditForm({
         <DraftProgress phases={drafting.phases} className="mt-2" />
       ) : null}
       <label className="mt-2 block text-[12px] text-muted-foreground">
-        Steps — one per line: goto, go to, click, fill, see, press, wait, pause.
+        Steps — one per line.
       </label>
       {busy === "draft" ? (
         <ScriptSkeleton className="mt-1 min-h-36" />
@@ -196,6 +197,7 @@ export function AuditEditForm({
           className="mt-1 min-h-36 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
         />
       )}
+      <StepLegend className="mt-2" />
       {error ? (
         <p className="mt-2 text-[12px] text-destructive" role="alert">
           {error}

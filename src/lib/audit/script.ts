@@ -2,8 +2,12 @@ import type { Locator, Page } from "playwright";
 import {
   describeStep,
   expectedFor,
-  quoteIfNeeded,
+  isPageProperty,
   isSecretField,
+  placeholdersIn,
+  quoteIfNeeded,
+  stepTexts,
+  substitute,
   type ScriptStep,
 } from "./script-lang";
 
@@ -40,25 +44,16 @@ export async function settleScriptView(page: Page, steps: ScriptStep[]) {
     );
   if (!lastField) return;
   const names = fieldNames(lastField.target);
-  // Only visible matches, with a short deadline: this is a nicety before a
-  // screenshot, and a hidden match (a closed grid row keeps its controls in
-  // the DOM) must not hold the run for Playwright's default 30s.
+
   for (const locator of deskControlLocators(page, names)) {
     const visible = locator.filter({ visible: true });
     if ((await visible.count().catch(() => 0)) === 0) continue;
-    await visible
-      .first()
-      .scrollIntoViewIfNeeded({ timeout: 1000 })
-      .catch(() => undefined);
+    await showField(visible.first());
     return;
   }
   if (lastField.kind === "see") {
     const shown = await locateByShownValue(page, names);
-    await shown
-      ?.filter({ visible: true })
-      .first()
-      .scrollIntoViewIfNeeded({ timeout: 1000 })
-      .catch(() => undefined);
+    if (shown) await showField(shown.filter({ visible: true }).first());
   }
 }
 
@@ -90,6 +85,9 @@ export async function runScript(
     result: "pending",
   }));
   let blocked = false;
+  // Values kept by `remember`, alive for this run only. Secret-sourced
+  // values are flagged so they never appear in the report.
+  const memory = new Map<string, Remembered>();
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index];
     const label = `${index + 1}/${steps.length} ${describeStep(step)}`;
@@ -105,11 +103,19 @@ export async function runScript(
     await onUpdate(label, page.url(), outcomes);
     try {
       const pauseNext = steps[index + 1]?.kind === "pause";
-      await runStep(page, step, origin, waitForContinue, pauseNext);
+      const resolved = resolveStep(step, memory);
+      const detail =
+        step.kind === "remember"
+          ? await rememberTarget(page, step, memory)
+          : usedValues(step, memory);
+      if (step.kind !== "remember") {
+        await runStep(page, resolved, origin, waitForContinue, pauseNext);
+      }
       const screenshot = await onShot?.(index, page);
       outcomes[index] = {
         ...outcomes[index],
         result: "pass",
+        detail,
         pageUrl: page.url(),
         screenshot,
         screenshotAt: screenshot ? new Date().toISOString() : undefined,
@@ -138,6 +144,66 @@ export async function runScript(
     await sleep(250);
   }
   return outcomes;
+}
+
+type Remembered = { value: string; secret: boolean };
+
+/** A copy of `step` with every `{name}` replaced by its remembered value. */
+function resolveStep(step: ScriptStep, memory: Map<string, Remembered>): ScriptStep {
+  const swap = (text: string) => substitute(text, (name) => memory.get(name)?.value);
+  switch (step.kind) {
+    case "goto":
+    case "click":
+      return { ...step, target: swap(step.target) };
+    case "fill":
+      return { ...step, target: swap(step.target), value: swap(step.value) };
+    case "see":
+      return {
+        ...step,
+        target: swap(step.target),
+        value: step.value === undefined ? undefined : swap(step.value),
+      };
+    case "wait":
+      return step.text === undefined ? step : { ...step, text: swap(step.text) };
+    case "press":
+      return { ...step, key: swap(step.key) };
+    case "remember":
+      return { ...step, target: swap(step.target) };
+    case "pause":
+      return step;
+  }
+}
+
+/** Report line for a step that used remembered values: `{doc} = "SMS-0001"`. */
+function usedValues(step: ScriptStep, memory: Map<string, Remembered>) {
+  const names = [...new Set(stepTexts(step).flatMap(placeholdersIn))];
+  if (names.length === 0) return undefined;
+  return names
+    .map((name) => {
+      const kept = memory.get(name);
+      const shown = !kept ? "?" : kept.secret ? "[redacted]" : `“${kept.value}”`;
+      return `{${name}} = ${shown}`;
+    })
+    .join(" · ");
+}
+
+/** Reads the target and stores it; returns the report line. */
+async function rememberTarget(
+  page: Page,
+  step: Extract<ScriptStep, { kind: "remember" }>,
+  memory: Map<string, Remembered>,
+) {
+  const target = substitute(step.target, (name) => memory.get(name)?.value);
+  let value: string;
+  if (isPageProperty(target)) {
+    value = target === "url" ? page.url() : await page.title().catch(() => "");
+  } else {
+    value = await readTarget(page, target);
+  }
+  const secret = !isPageProperty(target) && isSecretField(target);
+  memory.set(step.name, { value, secret });
+  const shown = secret ? "[redacted]" : value ? `“${value}”` : "(empty)";
+  return `Kept ${shown} as {${step.name}}`;
 }
 
 async function runStep(
@@ -174,7 +240,7 @@ async function runStep(
     return;
   }
   if (step.kind === "see") {
-    await seeTarget(page, step.target, step.value);
+    await seeTarget(page, step.target, step.value, Boolean(step.exact));
     return;
   }
   if (step.kind === "press") {
@@ -183,7 +249,42 @@ async function runStep(
     await sleep(300);
     return;
   }
+  if (step.kind === "remember") {
+    // Handled in runScript, which owns the memory.
+    return;
+  }
   await fillTarget(page, step.target, step.value);
+}
+
+/** Current value of a field, searching form tabs the way `see` does. */
+async function readTarget(page: Page, target: string) {
+  const desk = (await isDeskPage(page)) && !isLoginUrl(page.url());
+  const names = fieldNames(target);
+  const started = Date.now();
+  const find = async () => {
+    const locator = await locateSee(page, names, desk, true);
+    return locator && !(await isSectionHead(locator)) ? locator : null;
+  };
+  while (Date.now() - started < 10_000) {
+    let locator = await find();
+    if (!locator && desk) {
+      const tabs = formTabLocator(page);
+      const count = await tabs.count().catch(() => 0);
+      for (let index = 0; index < count && !locator; index += 1) {
+        const tab = tabs.nth(index);
+        if (!(await tab.isVisible().catch(() => false))) continue;
+        await tab.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(450);
+        locator = await find();
+      }
+    }
+    if (locator) {
+      await showField(locator);
+      return readFieldValue(locator);
+    }
+    await sleep(250);
+  }
+  throw new Error(await missingControl("remember", target, page));
 }
 
 function resolveTarget(target: string, origin: URL) {
@@ -381,18 +482,25 @@ function clickLocators(
   return [...exact, ...deskOnly, ...loose];
 }
 
-async function seeTarget(page: Page, target: string, value?: string) {
+async function seeTarget(
+  page: Page,
+  target: string,
+  value?: string,
+  exact = false,
+) {
   const desk = (await isDeskPage(page)) && !isLoginUrl(page.url());
   const names = fieldNames(target);
   const started = Date.now();
   let found = false;
   let lastActual = "";
   let headingOnly = false;
+  let matched: Locator | null = null;
 
   const check = async () => {
     const locator = await locateSee(page, names, desk, value !== undefined);
     if (!locator) return "miss" as const;
     found = true;
+    matched = locator;
     if (value === undefined) return "ok" as const;
     if (await isSectionHead(locator)) {
       headingOnly = true;
@@ -400,12 +508,15 @@ async function seeTarget(page: Page, target: string, value?: string) {
     }
     lastActual = await readFieldValue(locator);
     headingOnly = false;
-    return valuesMatch(lastActual, value) ? ("ok" as const) : ("wrong" as const);
+    return valuesMatch(lastActual, value, exact) ? ("ok" as const) : ("wrong" as const);
   };
 
   while (Date.now() - started < 20_000) {
     let result = await check();
-    if (result === "ok") return;
+    if (result === "ok") {
+      await showField(matched);
+      return;
+    }
     if ((result === "miss" || result === "heading") && desk) {
       const tabs = formTabLocator(page);
       const count = await tabs.count().catch(() => 0);
@@ -415,11 +526,16 @@ async function seeTarget(page: Page, target: string, value?: string) {
         await tab.click({ timeout: 3000 }).catch(() => undefined);
         await sleep(450);
         result = await check();
-        if (result === "ok") return;
+        if (result === "ok") {
+          await showField(matched);
+          return;
+        }
       }
     }
     await sleep(250);
   }
+  // Failed: still bring the field on screen so the shot shows what was read.
+  await showField(matched);
   if (!found) {
     throw new Error(await missingControl("see", target, page));
   }
@@ -437,8 +553,50 @@ async function seeTarget(page: Page, target: string, value?: string) {
     );
   }
   throw new Error(
-    `“${target}” is “${lastActual || "(empty)"}”, not “${value}”.`,
+    exact
+      ? `“${target}” is “${lastActual || "(empty)"}”, which is not exactly “${value}”.`
+      : `“${target}” is “${lastActual || "(empty)"}”, not “${value}”.`,
   );
+}
+
+/**
+ * Scrolls a checked field into the middle of the viewport, label included,
+ * so the step screenshot shows what was read. Best effort and quick.
+ */
+async function showField(locator: Locator | null) {
+  if (!locator) return;
+  // Frappe animates its own scrolls (tab switch, form refresh) for a few
+  // hundred ms and those frames override a one-shot scrollIntoView, so keep
+  // re-scrolling until the field is seen sitting inside the viewport twice
+  // in a row.
+  let settled = 0;
+  for (let attempt = 0; attempt < 10 && settled < 2; attempt += 1) {
+    const inView = await locator
+      .evaluate(
+        (el) => {
+          const host =
+            (el as HTMLElement).closest<HTMLElement>(
+              ".frappe-control, .form-group, .grid-row, tr, li",
+            ) ?? (el as HTMLElement);
+          const box = host.getBoundingClientRect();
+          const height = window.innerHeight || document.documentElement.clientHeight;
+          const visible = box.top >= 0 && box.bottom <= height && box.height > 0;
+          if (!visible) {
+            host.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+          }
+          return visible;
+        },
+        undefined,
+        { timeout: 1000 },
+      )
+      .catch(() => null);
+    if (inView === null) {
+      await locator.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => undefined);
+      break;
+    }
+    settled = inView ? settled + 1 : 0;
+    await sleep(150);
+  }
 }
 
 async function locateSee(
@@ -653,11 +811,17 @@ async function readFieldValue(locator: Locator) {
   });
 }
 
-function valuesMatch(actual: string, expected: string) {
+/**
+ * Loose by default: whitespace and case are ignored and a contained match
+ * passes (“Clev” against “Clev Santos”). `exact` keeps the whitespace/case
+ * folding but requires the whole value — used when both sides are real data.
+ */
+function valuesMatch(actual: string, expected: string, exact = false) {
   const have = actual.replace(/\s+/g, " ").trim().toLowerCase();
   const want = expected.replace(/\s+/g, " ").trim().toLowerCase();
   if (!want) return !have;
   if (have === want) return true;
+  if (exact) return false;
   if (have.includes(want) || want.includes(have)) return true;
   const yes = ["1", "true", "yes", "on", "checked"];
   const no = ["0", "false", "no", "off", "unchecked", ""];
@@ -1098,7 +1262,7 @@ async function visibleCount(locator: Locator) {
 }
 
 async function missingControl(
-  action: "click" | "fill" | "see",
+  action: "click" | "fill" | "see" | "remember",
   target: string,
   page: Page,
 ) {
@@ -1178,7 +1342,9 @@ async function missingControl(
         ? `Still on the login page. Finish sign-in (add pause if there is OTP), then goto the settings page before ${action} ${target}.`
         : action === "see"
           ? `No field named “${target}”, and no control currently set to that value. If it is a dropdown choice, write see <field> is ${quoteIfNeeded(target)}.`
-          : `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (fill "Field Name" value). If the field sits on another form tab, click that tab first.`;
+          : action === "remember"
+            ? `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (remember "Field Name" as name), or remember url / remember title.`
+            : `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (fill "Field Name" value). If the field sits on another form tab, click that tab first.`;
   return [`Could not ${action} “${target}”.`, `On: ${url}`, title ? `Title: ${title}` : "", seen, hint]
     .filter(Boolean)
     .join("\n");

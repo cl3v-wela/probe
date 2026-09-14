@@ -28,6 +28,10 @@ click <label>
 fill <field> <value>
 see <field>
 see <field> is <value>
+see <field> equals <value>
+remember <field> as <name>
+remember url as <name>
+remember title as <name>
 press <key>
 wait <milliseconds-or-visible-text>
 pause
@@ -36,10 +40,11 @@ Rules:
 - One command per line.
 - If the task includes login, write fill username/email and fill password using the values the user gave. If they did not give a password, use a clear placeholder like YOUR_PASSWORD.
 - If they mention OTP, 2FA, or a code from a phone, add pause after the sign-in click so the user can type the code.
-- Use see to check a field exists or equals a value. Do not use wait for field labels.
+- Use see to check a field exists or shows a value. "is" passes when the value contains the text; "equals" needs the whole value. Comparing against a remembered {name} is always exact. Do not use wait for field labels.
 - wait is a delay in ms, or text that must be painted on screen.
 - press sends one key to the page (press Escape, press Enter, press Control+S). In Frappe child tables, click "Add Row", fill the column, then press Escape to close the row before Save.
 - Quote a field or value that has spaces: fill "Send by" "Selected Students".
+- remember reads a field's current value (or the page url / title) and keeps it under a name. Reuse it in a later line as {name}, e.g. remember "Student Name" as who … see Student is {who}. Only use {name} after the line that remembers it. Use this whenever the task says to compare, verify, match, or reuse a value shown on one page in another place.
 - Prefer real paths when obvious (/login, /app). Otherwise click the visible name (go to Enrollees).
 - Do not invent extra tours. Cover only what they asked.`;
 
