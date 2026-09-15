@@ -1,0 +1,132 @@
+# Builds the Probe desktop installers with Tauri.
+#
+# Two ways to run it:
+#   - Push a tag like v0.1.0: builds every platform and attaches the installers
+#     to a draft GitHub release named after the tag. Publish it when ready.
+#   - Actions → Build installers → Run workflow: builds on demand, no release;
+#     the installers are uploaded as workflow artifacts (kept 14 days).
+#
+# The license gate needs two repository secrets (Settings → Secrets and
+# variables → Actions): NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.
+# Both are public-facing values that end up inside the app, exactly as they do
+# in a local build from .env.local. A build without them has no license screen,
+# so the guard step refuses unless you explicitly allow an ungated build.
+
+name: Build installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which installers to build
+        type: choice
+        default: windows
+        options: [windows, all]
+      allow_ungated:
+        description: Build even if the Supabase secrets are missing (no license screen)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Picks the runners. Tag pushes always build everything; manual runs default
+  # to Windows only, since macOS minutes are the expensive ones.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        shell: bash
+        run: |
+          windows='{"name":"windows","os":"windows-latest"}'
+          macos='{"name":"macos","os":"macos-latest"}'
+          linux='{"name":"linux","os":"ubuntu-22.04"}'
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.platforms }}" = "all" ]; then
+            echo "matrix={\"include\":[$windows,$macos,$linux]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[$windows]}" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check license configuration
+        shell: bash
+        run: |
+          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "License gate: on ($NEXT_PUBLIC_SUPABASE_URL)"
+          elif [ "${{ inputs.allow_ungated }}" = "true" ]; then
+            echo "::warning::Supabase secrets missing; building WITHOUT a license screen as requested."
+          else
+            echo "::error::NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY are not set as repository secrets. Add them, or re-run with 'allow_ungated' to ship an ungated build on purpose."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux build dependencies
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file pkg-config libssl-dev libdbus-1-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      # Runs `tauri build`, which first runs npm run tauri:before-build
+      # (crawler bundle + Next static export) via tauri.conf.json.
+      - name: Build
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          releaseName: ${{ github.event_name == 'push' && format('Probe {0}', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            Installers for Probe ${{ github.ref_name }}.
+
+            Windows: the `.exe` (NSIS) is the recommended installer; the `.msi` is for managed deployments.
+            The app needs Node.js 18+ and Google Chrome or Microsoft Edge on the machine it runs on.
+
+      - name: Upload installers as artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-${{ matrix.name }}
+          # tauri-action returns a JSON array; upload-artifact wants one path per line.
+          path: "${{ join(fromJSON(steps.tauri.outputs.artifactPaths), '\n') }}"
+          if-no-files-found: error
+          retention-days: 14

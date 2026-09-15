@@ -45,7 +45,29 @@ npm run tauri:dev     # dev window, hot reload from next dev on port 43148
 npm run tauri:build   # installers under src-tauri/target/release/bundle/
 ```
 
+Installers are also built on GitHub by `.github/workflows/build-installers.yml`: push a tag like `v0.1.0` for a draft release with Windows, macOS, and Linux installers, or run it by hand from the Actions tab (Windows by default) to get them as workflow artifacts. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as repository secrets so the built app has its license screen; the workflow refuses to build without them unless you tick *allow_ungated*.
+
 The desktop app drives an installed Google Chrome or Microsoft Edge if it finds one, and falls back to Playwright's Chromium (`npx playwright install chromium`). Set `PROBE_BROWSER_PATH` to force a specific browser, or `PROBE_NODE` if `node` is not on the app's `PATH`. Reports live in the per-user app data directory (for example `~/.local/share/dev.probe.desktop/` on Linux).
+
+#### License keys
+
+Release builds of the desktop app ask for a license key on first launch. Keys live in a Supabase project you own; the app holds only the public anon key and talks to three SQL functions. One key activates one device by default; the activation is cached and re-checked once a day, and keeps working offline for up to 7 days.
+
+Set it up once:
+
+1. Create a Supabase project, open **SQL Editor**, paste `supabase/licenses.sql`, and run it.
+2. Copy `.env.example` to `.env.local` and fill in the project URL, the publishable key (or legacy anon key), and the secret key (or legacy service_role key). The **Connect** button at the top of the dashboard shows the URL and publishable key; every key is under **Project Settings → API Keys**.
+3. Build: `npm run tauri:build`. The URL and anon key are baked in; if they are missing, the build runs without a gate, which is what you want for `tauri:dev`.
+
+Issue and manage keys from the terminal:
+
+```bash
+node scripts/issue-license.mjs --note "Juan dela Cruz"                  # one key, one device, never expires
+node scripts/issue-license.mjs --note "QA team" --devices 3 --expires 2027-01-31
+node scripts/issue-license.mjs --list                                    # who has what, last seen
+```
+
+Keys are also visible in the dashboard: **Table Editor → `license_overview`** lists every key with `available`, `in use`, `expired`, or `revoked`, so you can issue a batch up front (`--count 10`) and copy one from there when someone needs it. To revoke a key, set `status = 'revoked'` on its row in the `licenses` table; the app locks at its next check. A user frees their seat from **Settings → License → Deactivate this device**; to free it for them, delete their row in `activations`.
 
 How the two targets differ under the hood:
 

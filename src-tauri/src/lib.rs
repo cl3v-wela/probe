@@ -1,4 +1,5 @@
 mod crawler;
+mod device;
 mod sandbox;
 mod store;
 
@@ -21,6 +22,11 @@ fn audits_dir(state: State<'_, AppState>) -> String {
 #[tauri::command]
 fn demo_url(state: State<'_, AppState>) -> String {
     state.demo_url.clone()
+}
+
+#[tauri::command]
+fn device_identity(state: State<'_, AppState>) -> device::DeviceIdentity {
+    device::identity(&state.data_dir)
 }
 
 #[tauri::command]
@@ -273,6 +279,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             audits_dir,
             demo_url,
+            device_identity,
             list_audits,
             get_audit,
             list_plans,
