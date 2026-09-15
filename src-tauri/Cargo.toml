@@ -2,6 +2,7 @@
 name = "probe"
 version = "0.1.0"
 description = "Probe — QA inspector for developers who ship alone"
+authors = ["Clevane Villareal"]
 edition = "2021"
 rust-version = "1.77.2"
 
