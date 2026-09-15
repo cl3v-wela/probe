@@ -1,4 +1,5 @@
 import { AiSettings } from "@/components/shell/ai-settings";
+import { DataSettings } from "@/components/shell/data-settings";
 import { LicenseSettings } from "@/components/shell/license-settings";
 import { OperatorSettings } from "@/components/shell/operator-settings";
 import { ThemePicker } from "@/components/shell/theme-picker";
@@ -10,6 +11,7 @@ export default function SettingsScreen() {
       <ThemePicker />
       <OperatorSettings />
       <AiSettings />
+      <DataSettings />
       <LicenseSettings />
     </Screen>
   );

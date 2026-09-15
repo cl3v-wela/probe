@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ConfirmDialog } from "@/components/confirm-delete";
 import { IS_TAURI } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import { LICENSE_CONFIGURED, maskKey } from "@/lib/license";
@@ -9,6 +10,7 @@ import { useLicense } from "@/lib/license/use-license";
 export function LicenseSettings() {
   const { status, recheck, deactivate } = useLicense();
   const [busy, setBusy] = useState<"check" | "deactivate" | null>(null);
+  const [askDeactivate, setAskDeactivate] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   return (
@@ -62,24 +64,27 @@ export function LicenseSettings() {
               type="button"
               className="probe-btn"
               disabled={busy !== null}
-              onClick={async () => {
-                if (
-                  !window.confirm(
-                    "Deactivate this device? Probe will ask for a key again, and the key can then be used on another device.",
-                  )
-                ) {
-                  return;
-                }
-                setBusy("deactivate");
-                setNote(null);
-                const failure = await deactivate();
-                setBusy(null);
-                if (failure) setNote(failure);
-              }}
+              onClick={() => setAskDeactivate(true)}
             >
               {busy === "deactivate" ? "Deactivating…" : "Deactivate this device"}
             </button>
           </div>
+          <ConfirmDialog
+            title="Deactivate this device?"
+            body="Probe will ask for a key again, and the key can then be used on another device."
+            confirmLabel={busy === "deactivate" ? "Deactivating…" : "Deactivate"}
+            open={askDeactivate}
+            busy={busy === "deactivate"}
+            onOpenChange={setAskDeactivate}
+            onConfirm={async () => {
+              setAskDeactivate(false);
+              setBusy("deactivate");
+              setNote(null);
+              const failure = await deactivate();
+              setBusy(null);
+              if (failure) setNote(failure);
+            }}
+          />
           {note ? <p className="mt-2 text-[12px] text-destructive">{note}</p> : null}
         </>
       ) : (

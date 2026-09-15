@@ -1,3 +1,4 @@
+mod backup;
 mod crawler;
 mod device;
 mod sandbox;
@@ -27,6 +28,40 @@ fn demo_url(state: State<'_, AppState>) -> String {
 #[tauri::command]
 fn device_identity(state: State<'_, AppState>) -> device::DeviceIdentity {
     device::identity(&state.data_dir)
+}
+
+#[tauri::command]
+async fn backup_data(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<backup::Summary, String> {
+    let data_dir = state.data_dir.clone();
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::backup(&data_dir, &PathBuf::from(path), &version)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_data(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<backup::Summary, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || backup::restore(&data_dir, &PathBuf::from(path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clear_data(state: State<'_, AppState>) -> Result<backup::Summary, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || backup::clear(&data_dir))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -252,8 +287,22 @@ fn crawler_dir(app: &tauri::App) -> PathBuf {
     } else {
         app.path()
             .resource_dir()
-            .map(|dir| dir.join("crawler"))
+            .map(|dir| plain_path(&dir).join("crawler"))
             .unwrap_or_else(|_| PathBuf::from("crawler"))
+    }
+}
+
+/// Strips Windows' verbatim prefix (`\\?\C:\…` → `C:\…`). Tauri's resource
+/// dir comes back in that form in release builds, and Node cannot load a
+/// script from a verbatim path: it fails with EISDIR before printing anything.
+fn plain_path(path: &std::path::Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
     }
 }
 
@@ -263,7 +312,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            let data_dir = plain_path(&app.path().app_data_dir()?);
             std::fs::create_dir_all(&data_dir)?;
 
             let dev_url = app.config().build.dev_url.as_ref().map(|u| u.to_string());
@@ -280,6 +329,9 @@ pub fn run() {
             audits_dir,
             demo_url,
             device_identity,
+            backup_data,
+            restore_data,
+            clear_data,
             list_audits,
             get_audit,
             list_plans,

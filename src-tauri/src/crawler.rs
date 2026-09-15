@@ -148,16 +148,31 @@ pub fn start(
         .read_line(&mut first_line)
         .map_err(|e| format!("Could not read from the inspection sidecar: {e}"))?;
 
+    if first_line.trim().is_empty() {
+        // The sidecar died before it could print anything: show its stderr,
+        // which is the only place the real reason (a missing module, a bad
+        // path) ever appears.
+        let mut text = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut text);
+        let _ = child.wait();
+        let reason = text
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("Error") || line.contains("Error:"))
+            .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
+            .unwrap_or("no output");
+        return Err(format!(
+            "The inspection sidecar exited before creating the audit ({reason}). Check that Node.js 18+ is installed; the sidecar is {}.",
+            script.display()
+        ));
+    }
+
     // Keep draining both pipes so the crawler never blocks on a full buffer.
     std::thread::spawn(move || drain(reader, "crawler"));
     std::thread::spawn(move || drain(BufReader::new(stderr), "crawler!"));
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-
-    if first_line.trim().is_empty() {
-        return Err("The inspection sidecar exited before creating the audit. Check that Node.js 18+ and Playwright are installed.".into());
-    }
     let value: Value = serde_json::from_str(first_line.trim())
         .map_err(|_| format!("Unexpected output from the inspection sidecar: {}", first_line.trim()))?;
     if let Some(error) = value.get("error").and_then(Value::as_str) {
