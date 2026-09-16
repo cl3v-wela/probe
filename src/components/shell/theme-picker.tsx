@@ -1,14 +1,14 @@
 "use client";
 
 import { THEMES, type ThemeId } from "@/lib/theme";
-import { ProbeSettingsSection } from "@/components/probe-form";
+import { ProbeSettingsItem } from "@/components/probe-form";
 import { useTheme } from "./theme-provider";
 
 export function ThemePicker() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <ProbeSettingsSection title="Appearance" description="Applies to this window." first>
+    <ProbeSettingsItem title="Appearance" description="Applies to this window.">
       <div className="overflow-hidden rounded-[3px] border border-[var(--rule)]">
         {THEMES.map((item) => (
           <ThemeRow
@@ -23,7 +23,7 @@ export function ThemePicker() {
           />
         ))}
       </div>
-    </ProbeSettingsSection>
+    </ProbeSettingsItem>
   );
 }
 

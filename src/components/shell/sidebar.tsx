@@ -17,15 +17,16 @@ import { ConfirmDialog, NameDialog } from "@/components/confirm-delete";
 import { ProbeMark } from "@/components/shell/probe-mark";
 import { useToast } from "@/components/shell/toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useInfiniteScrollSentinel } from "@/components/use-paged-list";
 import {
   backend,
   IS_TAURI,
-  pinnedFirst,
   type AuditSummary,
   type Folder,
   type FolderLibrary,
   type PlanSummary,
 } from "@/lib/backend";
+import { DEFAULT_PAGE_SIZE } from "@/lib/paging";
 import { foldersForKind, groupByFolder } from "@/lib/folders/types";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,13 @@ export function Sidebar() {
 
   const [audits, setAudits] = useState<AuditSummary[]>([]);
   const [plans, setPlans] = useState<PlanSummary[]>([]);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [planHasMore, setPlanHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const auditsRef = useRef(audits);
+  const plansRef = useRef(plans);
+  auditsRef.current = audits;
+  plansRef.current = plans;
   const [library, setLibrary] = useState<FolderLibrary>({
     folders: [],
     assignments: { audits: {}, plans: {} },
@@ -65,17 +73,25 @@ export function Sidebar() {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function load() {
+      const auditLimit = Math.max(auditsRef.current.length, DEFAULT_PAGE_SIZE);
+      const planLimit = Math.max(plansRef.current.length, DEFAULT_PAGE_SIZE);
       const [a, p, f] = await Promise.all([
-        backend().listAudits().catch(() => null),
-        backend().listPlans().catch(() => null),
+        backend().listAuditsPage({ offset: 0, limit: auditLimit }).catch(() => null),
+        backend().listPlansPage({ offset: 0, limit: planLimit }).catch(() => null),
         backend().listFolders().catch(() => null),
       ]);
       if (cancelled) return;
-      if (a) setAudits(a);
-      if (p) setPlans(p);
+      if (a) {
+        setAudits(a.items);
+        setAuditHasMore(a.hasMore);
+      }
+      if (p) {
+        setPlans(p.items);
+        setPlanHasMore(p.hasMore);
+      }
       if (f) setLibrary(f);
       setLoaded(true);
-      const busy = a?.some(
+      const busy = a?.items.some(
         (audit) =>
           audit.status === "queued" ||
           audit.status === "running" ||
@@ -103,6 +119,36 @@ export function Sidebar() {
   const onWeb = pathname === "/" || pathname === "/audits";
   const onDesktop = pathname.startsWith("/plans");
   const onSettings = pathname === "/settings";
+  const sidebarHasMore = auditHasMore || planHasMore;
+
+  async function loadMoreSidebar() {
+    if (loadingMore || !sidebarHasMore) return;
+    setLoadingMore(true);
+    try {
+      if (auditHasMore) {
+        const page = await backend().listAuditsPage({
+          offset: auditsRef.current.length,
+          limit: DEFAULT_PAGE_SIZE,
+        });
+        setAudits((current) => [...current, ...page.items]);
+        setAuditHasMore(page.hasMore);
+      } else if (planHasMore) {
+        const page = await backend().listPlansPage({
+          offset: plansRef.current.length,
+          limit: DEFAULT_PAGE_SIZE,
+        });
+        setPlans((current) => [...current, ...page.items]);
+        setPlanHasMore(page.hasMore);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const sidebarSentinel = useInfiniteScrollSentinel(
+    () => void loadMoreSidebar(),
+    sidebarHasMore && !loadingMore,
+  );
 
   return (
     <aside className="probe-chrome probe-sidebar relative z-10 flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
@@ -138,7 +184,7 @@ export function Sidebar() {
         >
           {groupedLinks(
             groupByFolder(
-              pinnedFirst(audits),
+              audits,
               foldersForKind(
                 library.folders,
                 library.assignments.audits,
@@ -204,6 +250,11 @@ export function Sidebar() {
             ),
           )}
         </Group>
+        {sidebarHasMore ? (
+          <div ref={sidebarSentinel} className="px-2 py-1 text-center text-[11px] text-sidebar-foreground/45">
+            {loadingMore ? "Loading more…" : "Scroll for more"}
+          </div>
+        ) : null}
       </div>
 
       <NameDialog

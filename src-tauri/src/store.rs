@@ -161,6 +161,93 @@ pub fn get_audit(data_dir: &Path, id: &str) -> Option<Value> {
     None
 }
 
+fn is_favorite(audit: &Value) -> bool {
+    audit
+        .get("favorite")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn sort_audits_for_list(items: &mut [Value]) {
+    items.sort_by(|a, b| {
+        let fav = is_favorite(b).cmp(&is_favorite(a));
+        if fav != std::cmp::Ordering::Equal {
+            return fav;
+        }
+        created_at(b).cmp(created_at(a))
+    });
+}
+
+fn audit_summary(audit: &Value) -> Value {
+    let finding_count = audit
+        .get("findings")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    serde_json::json!({
+        "id": audit.get("id").cloned().unwrap_or(Value::Null),
+        "createdAt": audit.get("createdAt").cloned().unwrap_or(Value::Null),
+        "targetUrl": audit.get("targetUrl").cloned().unwrap_or(Value::Null),
+        "label": audit.get("label").cloned().unwrap_or(Value::Null),
+        "description": audit.get("description").cloned().unwrap_or(Value::Null),
+        "favorite": is_favorite(audit),
+        "status": audit.get("status").cloned().unwrap_or(Value::Null),
+        "score": audit.get("score").cloned().unwrap_or(Value::Null),
+        "releaseCall": audit.get("releaseCall").cloned().unwrap_or(Value::Null),
+        "findingCount": finding_count,
+    })
+}
+
+fn plan_summary(plan: &Value) -> Value {
+    let case_count = plan
+        .get("cases")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    serde_json::json!({
+        "id": plan.get("id").cloned().unwrap_or(Value::Null),
+        "createdAt": plan.get("createdAt").cloned().unwrap_or(Value::Null),
+        "appName": plan.get("appName").cloned().unwrap_or(Value::Null),
+        "platform": plan.get("platform").cloned().unwrap_or(Value::Null),
+        "kind": plan.get("kind").cloned().unwrap_or(Value::Null),
+        "caseCount": case_count,
+    })
+}
+
+fn page_result(items: Vec<Value>, total: usize, offset: usize) -> Value {
+    let has_more = offset + items.len() < total;
+    serde_json::json!({
+        "items": items,
+        "total": total,
+        "hasMore": has_more,
+    })
+}
+
+pub fn list_audits_page(data_dir: &Path, offset: usize, limit: usize) -> Value {
+    let mut all = list_audits(data_dir);
+    sort_audits_for_list(&mut all);
+    let total = all.len();
+    let items: Vec<Value> = all
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|audit| audit_summary(&audit))
+        .collect();
+    page_result(items, total, offset)
+}
+
+pub fn list_plans_page(data_dir: &Path, offset: usize, limit: usize) -> Value {
+    let all = list_plans(data_dir);
+    let total = all.len();
+    let items: Vec<Value> = all
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|plan| plan_summary(&plan))
+        .collect();
+    page_result(items, total, offset)
+}
+
 pub fn list_audits(data_dir: &Path) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(audits_dir(data_dir)) else {
         return Vec::new();

@@ -1,5 +1,7 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { summarizePlan, type PlanSummary } from "../backend/types";
+import { pageResult, type PageResult } from "../paging";
 import type { DesktopPlan } from "./types";
 import { dataRoot } from "../data-dir";
 
@@ -56,4 +58,14 @@ export async function listPlans(): Promise<DesktopPlan[]> {
   } catch {
     return [];
   }
+}
+
+export async function listPlanSummariesPage(
+  offset: number,
+  limit: number,
+): Promise<PageResult<PlanSummary>> {
+  const sorted = (await listPlans())
+    .map(summarizePlan)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return pageResult(sorted, offset, limit);
 }

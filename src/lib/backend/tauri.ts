@@ -16,11 +16,14 @@ import { currentPreparedBy } from "@/lib/operator";
 import { isKind, isPlatform } from "@/lib/plans/options";
 import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
+import { DEFAULT_PAGE_SIZE } from "@/lib/paging";
 import {
-  summarizeAudit,
-  summarizePlan,
+  type AuditSummary,
   type DraftPhase,
   type DraftStepsInput,
+  type PageParams,
+  type PageResult,
+  type PlanSummary,
   type ProbeBackend,
   type StartAuditInput,
 } from "./types";
@@ -62,9 +65,10 @@ export function createTauriBackend(): ProbeBackend {
 
   return {
     kind: "tauri",
-    async listAudits() {
-      const audits = await invoke<Audit[]>("list_audits");
-      return audits.map(summarizeAudit);
+    listAuditsPage(params?: PageParams) {
+      const offset = params?.offset ?? 0;
+      const limit = params?.limit ?? DEFAULT_PAGE_SIZE;
+      return invoke<PageResult<AuditSummary>>("list_audits_page", { offset, limit });
     },
     async getAudit(id) {
       await auditsDirReady;
@@ -119,9 +123,10 @@ export function createTauriBackend(): ProbeBackend {
         stop?.();
       }
     },
-    async listPlans() {
-      const plans = await invoke<DesktopPlan[]>("list_plans");
-      return plans.map(summarizePlan);
+    listPlansPage(params?: PageParams) {
+      const offset = params?.offset ?? 0;
+      const limit = params?.limit ?? DEFAULT_PAGE_SIZE;
+      return invoke<PageResult<PlanSummary>>("list_plans_page", { offset, limit });
     },
     getPlan: (id) => invoke<DesktopPlan | null>("get_plan", { id }),
     async createPlan(input: CreatePlanInput) {

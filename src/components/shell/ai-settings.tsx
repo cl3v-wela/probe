@@ -7,7 +7,7 @@ import {
   writeAiSettings,
   type AiSettings,
 } from "@/lib/ai/config";
-import { ProbeField, ProbeSettingsSection } from "@/components/probe-form";
+import { ProbeField, ProbeSettingsItem } from "@/components/probe-form";
 
 export function AiSettings() {
   const [settings, setSettings] = useState<AiSettings>(DEFAULT_AI);
@@ -25,9 +25,9 @@ export function AiSettings() {
   }
 
   return (
-    <ProbeSettingsSection
+    <ProbeSettingsItem
       title="Draft steps"
-      description="Stored in this browser. The key is sent only to the model endpoint you set — never written into an inspection."
+      description="Stored on this device. The key is sent only to the endpoint you set — never written into an inspection."
     >
       <div className="grid max-w-lg gap-3">
         <ProbeField label="API key" htmlFor="ai-key">
@@ -65,6 +65,6 @@ export function AiSettings() {
           />
         </ProbeField>
       </div>
-    </ProbeSettingsSection>
+    </ProbeSettingsItem>
   );
 }

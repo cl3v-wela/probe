@@ -59,7 +59,7 @@ export function ProbeFormSection({
   );
 }
 
-/** Settings and other full-page forms. */
+/** Top-level block on the settings page (standalone section with border). */
 export function ProbeSettingsSection({
   title,
   description,
@@ -80,6 +80,52 @@ export function ProbeSettingsSection({
         <p className="probe-field-hint mt-1 max-w-prose">{description}</p>
       ) : null}
       {children ? <div className="mt-4 space-y-3">{children}</div> : null}
+    </section>
+  );
+}
+
+/** Groups related settings under one heading. */
+export function ProbeSettingsGroup({
+  title,
+  description,
+  children,
+  className,
+  first,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  className?: string;
+  first?: boolean;
+}) {
+  return (
+    <section className={cn("probe-settings-group", first && "border-t-0", className)}>
+      <header className="probe-settings-group-header">
+        <h2 className="probe-settings-group-title">{title}</h2>
+        {description ? <p className="probe-field-hint mt-1 max-w-prose">{description}</p> : null}
+      </header>
+      <div className="probe-settings-group-body">{children}</div>
+    </section>
+  );
+}
+
+/** One item inside a ProbeSettingsGroup. */
+export function ProbeSettingsItem({
+  title,
+  description,
+  children,
+  className,
+}: {
+  title: string;
+  description?: string;
+  children?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cn("probe-settings-item", className)}>
+      <h3 className="probe-field-label">{title}</h3>
+      {description ? <p className="probe-field-hint">{description}</p> : null}
+      {children ? <div className="mt-3 space-y-3">{children}</div> : null}
     </section>
   );
 }

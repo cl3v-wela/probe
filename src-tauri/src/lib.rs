@@ -66,8 +66,8 @@ async fn clear_data(state: State<'_, AppState>) -> Result<backup::Summary, Strin
 }
 
 #[tauri::command]
-fn list_audits(state: State<'_, AppState>) -> Vec<Value> {
-    store::list_audits(&state.data_dir)
+fn list_audits_page(state: State<'_, AppState>, offset: usize, limit: usize) -> Value {
+    store::list_audits_page(&state.data_dir, offset, limit)
 }
 
 #[tauri::command]
@@ -76,8 +76,8 @@ fn get_audit(state: State<'_, AppState>, id: String) -> Option<Value> {
 }
 
 #[tauri::command]
-fn list_plans(state: State<'_, AppState>) -> Vec<Value> {
-    store::list_plans(&state.data_dir)
+fn list_plans_page(state: State<'_, AppState>, offset: usize, limit: usize) -> Value {
+    store::list_plans_page(&state.data_dir, offset, limit)
 }
 
 #[tauri::command]
@@ -394,9 +394,9 @@ pub fn run() {
             backup_data,
             restore_data,
             clear_data,
-            list_audits,
+            list_audits_page,
             get_audit,
-            list_plans,
+            list_plans_page,
             get_plan,
             save_plan,
             rename_audit,

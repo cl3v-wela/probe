@@ -9,6 +9,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { pinnedFirst, summarizeAudit, type AuditSummary } from "../backend/types";
+import { pageResult, type PageResult } from "../paging";
 import type { Audit, CreateAuditInput, UpdateAuditInput } from "./types";
 import { cleanDescription } from "./types";
 import { appLabel, tryParseAppTarget } from "./app-target";
@@ -355,6 +357,14 @@ export async function listAudits(): Promise<Audit[]> {
   } catch {
     return [];
   }
+}
+
+export async function listAuditSummariesPage(
+  offset: number,
+  limit: number,
+): Promise<PageResult<AuditSummary>> {
+  const sorted = pinnedFirst((await listAudits()).map(summarizeAudit));
+  return pageResult(sorted, offset, limit);
 }
 
 export function isSafeScreenshotName(filename: string) {

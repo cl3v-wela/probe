@@ -1,33 +1,32 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
 import { ProbeTableWrap } from "@/components/probe-table";
+import { useInfiniteScrollSentinel, usePagedList } from "@/components/use-paged-list";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 import { backend, type FolderLibrary, type PlanSummary } from "@/lib/backend";
 import { folderName } from "@/lib/folders/types";
 
 export function RecentPlans() {
-  const [plans, setPlans] = useState<PlanSummary[] | null>(null);
   const [library, setLibrary] = useState<FolderLibrary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const loadPage = useCallback(
+    (offset: number, limit: number) => backend().listPlansPage({ offset, limit }),
+    [],
+  );
+  const { items, total, hasMore, loading, loadingMore, error, loadMore } =
+    usePagedList<PlanSummary>({ loadPage });
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([backend().listPlans(), backend().listFolders()])
-      .then(([list, folders]) => {
-        if (!cancelled) {
-          setPlans(list);
-          setLibrary(folders);
-        }
+    backend()
+      .listFolders()
+      .then((folders) => {
+        if (!cancelled) setLibrary(folders);
       })
-      .catch((caught) => {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : String(caught));
-        }
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -41,11 +40,11 @@ export function RecentPlans() {
     );
   }
 
-  if (plans === null) {
+  if (loading) {
     return <SkeletonTable rows={4} columns={6} />;
   }
 
-  if (plans.length === 0) {
+  if (items.length === 0) {
     return (
       <EmptyPane title="No playbooks">
         Name the app above and draft a release inspection.
@@ -53,19 +52,38 @@ export function RecentPlans() {
     );
   }
 
-  return <PlanTable plans={plans} library={library} />;
+  return (
+    <PlanTable
+      plans={items}
+      library={library}
+      total={total}
+      hasMore={hasMore}
+      loadingMore={loadingMore}
+      onLoadMore={() => void loadMore()}
+    />
+  );
 }
 
 function PlanTable({
   plans,
   library,
+  total,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   plans: PlanSummary[];
   library: FolderLibrary | null;
+  total: number;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const router = useRouter();
+  const sentinel = useInfiniteScrollSentinel(onLoadMore, hasMore && !loadingMore);
 
   return (
+    <>
     <ProbeTableWrap>
       <table className="probe-table">
         <colgroup>
@@ -110,5 +128,11 @@ function PlanTable({
         </tbody>
       </table>
     </ProbeTableWrap>
+    {hasMore ? (
+      <div ref={sentinel} className="px-3 py-3 text-center text-[12px] text-muted-foreground">
+        {loadingMore ? "Loading more…" : `Showing ${plans.length} of ${total}`}
+      </div>
+    ) : null}
+    </>
   );
 }

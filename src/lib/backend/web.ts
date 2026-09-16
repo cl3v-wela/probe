@@ -2,11 +2,14 @@ import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
 import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import { readOperatorName } from "@/lib/operator";
+import { DEFAULT_PAGE_SIZE } from "@/lib/paging";
 import type {
   AuditSummary,
   DraftPhase,
   DraftPhaseListener,
   DraftStepsInput,
+  PageParams,
+  PageResult,
   PlanSummary,
   ProbeBackend,
   StartAuditInput,
@@ -98,10 +101,13 @@ function postJson<T>(url: string, payload: unknown) {
 export function createWebBackend(): ProbeBackend {
   return {
     kind: "web",
-    listAudits: () =>
-      fetch("/api/audits", { cache: "no-store" }).then((r) =>
-        readJson<AuditSummary[]>(r),
-      ),
+    listAuditsPage: (params?: PageParams) => {
+      const offset = params?.offset ?? 0;
+      const limit = params?.limit ?? DEFAULT_PAGE_SIZE;
+      return fetch(`/api/audits?offset=${offset}&limit=${limit}`, {
+        cache: "no-store",
+      }).then((r) => readJson<PageResult<AuditSummary>>(r));
+    },
     getAudit: (id) => getOrNull<Audit>(`/api/audits/${id}`),
     startAudit: (input: StartAuditInput) =>
       postJson<Audit>("/api/audits", input),
@@ -142,10 +148,13 @@ export function createWebBackend(): ProbeBackend {
       ),
     draftSteps: (input: DraftStepsInput, onPhase) =>
       readDraftStream("/api/ai/draft-steps", input, onPhase),
-    listPlans: () =>
-      fetch("/api/plans", { cache: "no-store" }).then((r) =>
-        readJson<PlanSummary[]>(r),
-      ),
+    listPlansPage: (params?: PageParams) => {
+      const offset = params?.offset ?? 0;
+      const limit = params?.limit ?? DEFAULT_PAGE_SIZE;
+      return fetch(`/api/plans?offset=${offset}&limit=${limit}`, {
+        cache: "no-store",
+      }).then((r) => readJson<PageResult<PlanSummary>>(r));
+    },
     getPlan: (id) => getOrNull<DesktopPlan>(`/api/plans/${id}`),
     createPlan: (input: CreatePlanInput) =>
       postJson<DesktopPlan>("/api/plans", input),

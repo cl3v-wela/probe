@@ -13,6 +13,7 @@ import type {
   DesktopPlatform,
 } from "@/lib/plans/types";
 import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
+import type { PageParams, PageResult } from "@/lib/paging";
 
 export type { Folder, FolderKind, FolderLibrary };
 
@@ -39,6 +40,7 @@ export type PlanSummary = {
 };
 
 export type { DraftPhase, DraftPhaseListener } from "@/lib/ai/draft";
+export type { PageParams, PageResult } from "@/lib/paging";
 
 export type DraftStepsInput = {
   url: string;
@@ -66,7 +68,7 @@ export type StartAuditInput = {
  */
 export interface ProbeBackend {
   readonly kind: "web" | "tauri";
-  listAudits(): Promise<AuditSummary[]>;
+  listAuditsPage(params?: PageParams): Promise<PageResult<AuditSummary>>;
   getAudit(id: string): Promise<Audit | null>;
   startAudit(input: StartAuditInput): Promise<Audit>;
   continueAudit(id: string): Promise<void>;
@@ -79,7 +81,7 @@ export interface ProbeBackend {
   deleteAudit(id: string): Promise<void>;
   /** `onPhase` fires as the drafter moves through its steps. */
   draftSteps(input: DraftStepsInput, onPhase?: DraftPhaseListener): Promise<string>;
-  listPlans(): Promise<PlanSummary[]>;
+  listPlansPage(params?: PageParams): Promise<PageResult<PlanSummary>>;
   getPlan(id: string): Promise<DesktopPlan | null>;
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;
   renamePlan(id: string, appName: string): Promise<DesktopPlan>;

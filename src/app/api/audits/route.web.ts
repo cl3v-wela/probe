@@ -1,4 +1,5 @@
-import { createAudit, createDraft, listAudits } from "@/lib/audit/store";
+import { createAudit, createDraft, listAuditSummariesPage } from "@/lib/audit/store";
+import { parsePageParams } from "@/lib/paging";
 import { runAudit } from "@/lib/audit/engine";
 import { isFormPost, redirectTo } from "@/lib/http";
 import { demoTargetFromRequest, parseInspectTarget } from "@/lib/urls";
@@ -41,22 +42,10 @@ async function readBody(req: Request): Promise<AuditBody> {
   return (await req.json()) as AuditBody;
 }
 
-export async function GET() {
-  const audits = await listAudits();
-  return Response.json(
-    audits.map((audit) => ({
-      id: audit.id,
-      createdAt: audit.createdAt,
-      targetUrl: audit.targetUrl,
-      label: audit.label,
-      description: audit.description,
-      favorite: Boolean(audit.favorite),
-      status: audit.status,
-      score: audit.score,
-      releaseCall: audit.releaseCall,
-      findingCount: audit.findings.length,
-    })),
-  );
+export async function GET(req: Request) {
+  const { offset, limit } = parsePageParams(new URL(req.url).searchParams);
+  const page = await listAuditSummariesPage(offset, limit);
+  return Response.json(page);
 }
 
 export async function POST(req: Request) {

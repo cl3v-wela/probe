@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ProbeField, ProbeSettingsSection } from "@/components/probe-form";
+import { ProbeField, ProbeSettingsItem } from "@/components/probe-form";
 import { readOperatorName, writeOperatorName } from "@/lib/operator";
 
 export function OperatorSettings() {
@@ -14,11 +14,11 @@ export function OperatorSettings() {
   }, []);
 
   return (
-    <ProbeSettingsSection
+    <ProbeSettingsItem
       title="Report"
-      description="This name is written as Prepared by and Executed by on exports."
+      description="Written as Prepared by and Executed by on exports."
     >
-      <ProbeField label="Current user" htmlFor="operator-name">
+      <ProbeField label="Your name" htmlFor="operator-name">
         <input
           id="operator-name"
           type="text"
@@ -34,6 +34,6 @@ export function OperatorSettings() {
           className="probe-input sm:max-w-md"
         />
       </ProbeField>
-    </ProbeSettingsSection>
+    </ProbeSettingsItem>
   );
 }

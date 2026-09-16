@@ -453,6 +453,26 @@
     @apply text-[13px] font-semibold tracking-tight text-foreground;
   }
 
+  .probe-settings-group {
+    @apply border-t border-[var(--rule)] px-4 py-5;
+  }
+
+  .probe-settings-group-header {
+    @apply mb-4;
+  }
+
+  .probe-settings-group-title {
+    @apply text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase;
+  }
+
+  .probe-settings-group-body {
+    @apply divide-y divide-[var(--rule)] rounded-[3px] border border-[var(--rule)] bg-[var(--paper)];
+  }
+
+  .probe-settings-item {
+    @apply px-4 py-4;
+  }
+
   .probe-table {
     @apply w-full min-w-[40rem] table-fixed border-collapse text-left text-[13px] tabular-nums;
   }

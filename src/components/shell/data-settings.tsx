@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-delete";
-import { ProbeSettingsSection } from "@/components/probe-form";
+import { ProbeSettingsItem } from "@/components/probe-form";
 import { IS_TAURI } from "@/lib/backend";
 import { backupToFile, clearLocalData, formatBytes, plural, restoreFromFile } from "@/lib/backup";
 
@@ -16,9 +16,9 @@ export function DataSettings() {
 
   if (!IS_TAURI) {
     return (
-      <ProbeSettingsSection
-        title="Data"
-        description="Backup and restore are part of the desktop app. On the web this build keeps its data on the server."
+      <ProbeSettingsItem
+        title="Backup & restore"
+        description="Available in the desktop app. This web build keeps its data on the server."
       />
     );
   }
@@ -80,9 +80,9 @@ export function DataSettings() {
   }
 
   return (
-    <ProbeSettingsSection
-      title="Data"
-      description="Back up writes one .zip with every inspection, its screenshots and favorites, every playbook, and your folders. Restore that file on another device to pick up where you left off. Clear data empties this device. Your license and settings stay and are not included."
+    <ProbeSettingsItem
+      title="Backup & restore"
+      description="Zip every inspection, screenshot, favorite, playbook, and folder. Restore replaces what is on this device. Clear data empties inspections and playbooks; license and these settings stay."
     >
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="probe-btn" disabled={busy !== null} onClick={onBackup}>
@@ -130,6 +130,6 @@ export function DataSettings() {
           {note.text}
         </p>
       ) : null}
-    </ProbeSettingsSection>
+    </ProbeSettingsItem>
   );
 }

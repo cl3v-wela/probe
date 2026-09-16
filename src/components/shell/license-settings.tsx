@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-delete";
-import { ProbeSettingsSection } from "@/components/probe-form";
+import { ProbeSettingsItem } from "@/components/probe-form";
 import { IS_TAURI } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import { LICENSE_CONFIGURED, maskKey } from "@/lib/license";
@@ -15,16 +15,22 @@ export function LicenseSettings() {
   const [note, setNote] = useState<string | null>(null);
 
   return (
-    <ProbeSettingsSection title="License">
+    <ProbeSettingsItem
+      title="License"
+      description={
+        IS_TAURI
+          ? "Release builds require a key. Dev builds run without one."
+          : "License keys apply to the desktop app only."
+      }
+    >
       {!IS_TAURI ? (
         <p className="text-[12px] leading-5 text-muted-foreground">
-          License keys apply to the desktop app. This build is not gated.
+          This web build is not gated.
         </p>
       ) : !LICENSE_CONFIGURED ? (
         <p className="text-[12px] leading-5 text-muted-foreground">
-          No license server is configured for this build, so it runs without a
-          key. Release builds set NEXT_PUBLIC_SUPABASE_URL and
-          NEXT_PUBLIC_SUPABASE_ANON_KEY.
+          No license server is configured for this build. Release builds set
+          NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.
         </p>
       ) : status.phase === "active" || status.phase === "locked" ? (
         <>
@@ -88,6 +94,6 @@ export function LicenseSettings() {
       ) : (
         <p className="text-[12px] leading-5 text-muted-foreground">Not activated.</p>
       )}
-    </ProbeSettingsSection>
+    </ProbeSettingsItem>
   );
 }

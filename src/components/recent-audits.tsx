@@ -2,42 +2,48 @@
 
 import { Star } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
 import { ProbeTableWrap } from "@/components/probe-table";
+import { useInfiniteScrollSentinel, usePagedList } from "@/components/use-paged-list";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate, releaseCopy } from "@/lib/format";
 import {
   backend,
-  pinnedFirst,
   type AuditSummary,
   type FolderLibrary,
 } from "@/lib/backend";
 import { folderName } from "@/lib/folders/types";
 
 export function RecentAudits() {
-  const [audits, setAudits] = useState<AuditSummary[] | null>(null);
   const [library, setLibrary] = useState<FolderLibrary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const loadPage = useCallback(
+    (offset: number, limit: number) => backend().listAuditsPage({ offset, limit }),
+    [],
+  );
+  const { items, total, hasMore, loading, loadingMore, error, loadMore, refresh } =
+    usePagedList<AuditSummary>({ loadPage });
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([backend().listAudits(), backend().listFolders()])
-      .then(([list, folders]) => {
-        if (!cancelled) {
-          setAudits(list);
-          setLibrary(folders);
-        }
+    backend()
+      .listFolders()
+      .then((folders) => {
+        if (!cancelled) setLibrary(folders);
       })
-      .catch((caught) => {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : String(caught));
-        }
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    function onRecords() {
+      void refresh();
+    }
+    window.addEventListener("probe-records", onRecords);
+    return () => window.removeEventListener("probe-records", onRecords);
+  }, [refresh]);
 
   if (error) {
     return (
@@ -47,11 +53,11 @@ export function RecentAudits() {
     );
   }
 
-  if (audits === null) {
+  if (loading) {
     return <SkeletonTable rows={5} columns={6} />;
   }
 
-  if (audits.length === 0) {
+  if (items.length === 0) {
     return (
       <EmptyPane title="No inspections">
         Paste a product URL above to start an inspection.
@@ -60,20 +66,37 @@ export function RecentAudits() {
   }
 
   return (
-    <AuditTable audits={audits} library={library} />
+    <AuditTable
+      audits={items}
+      library={library}
+      total={total}
+      hasMore={hasMore}
+      loadingMore={loadingMore}
+      onLoadMore={() => void loadMore()}
+    />
   );
 }
 
 function AuditTable({
   audits,
   library,
+  total,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   audits: AuditSummary[];
   library: FolderLibrary | null;
+  total: number;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const router = useRouter();
+  const sentinel = useInfiniteScrollSentinel(onLoadMore, hasMore && !loadingMore);
 
   return (
+    <>
     <ProbeTableWrap>
       <table className="probe-table">
         <colgroup>
@@ -95,7 +118,7 @@ function AuditTable({
           </tr>
         </thead>
         <tbody>
-          {pinnedFirst(audits).map((audit) => (
+          {audits.map((audit) => (
             <tr
               key={audit.id}
               className="cursor-default"
@@ -125,7 +148,14 @@ function AuditTable({
                   </span>
                 </span>
               </td>
-              <td className="truncate text-muted-foreground" title={library ? folderName(library, library.assignments.audits[audit.id]) ?? undefined : undefined}>
+              <td
+                className="truncate text-muted-foreground"
+                title={
+                  library
+                    ? folderName(library, library.assignments.audits[audit.id]) ?? undefined
+                    : undefined
+                }
+              >
                 {library
                   ? folderName(library, library.assignments.audits[audit.id]) ?? "—"
                   : "—"}
@@ -149,5 +179,11 @@ function AuditTable({
         </tbody>
       </table>
     </ProbeTableWrap>
+    {hasMore ? (
+      <div ref={sentinel} className="px-3 py-3 text-center text-[12px] text-muted-foreground">
+        {loadingMore ? "Loading more…" : `Showing ${audits.length} of ${total}`}
+      </div>
+    ) : null}
+    </>
   );
 }

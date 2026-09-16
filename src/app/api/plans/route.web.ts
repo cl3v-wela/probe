@@ -1,5 +1,6 @@
 import { generateDesktopPlan } from "@/lib/plans/generator";
-import { listPlans, savePlan } from "@/lib/plans/store";
+import { listPlanSummariesPage, savePlan } from "@/lib/plans/store";
+import { parsePageParams } from "@/lib/paging";
 import type { DesktopKind, DesktopPlatform } from "@/lib/plans/types";
 import { isKind, isPlatform } from "@/lib/plans/options";
 import { isFormPost, redirectTo } from "@/lib/http";
@@ -7,18 +8,10 @@ import { isFormPost, redirectTo } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const plans = await listPlans();
-  return Response.json(
-    plans.map((plan) => ({
-      id: plan.id,
-      createdAt: plan.createdAt,
-      appName: plan.appName,
-      platform: plan.platform,
-      kind: plan.kind,
-      caseCount: plan.cases.length,
-    })),
-  );
+export async function GET(req: Request) {
+  const { offset, limit } = parsePageParams(new URL(req.url).searchParams);
+  const page = await listPlanSummariesPage(offset, limit);
+  return Response.json(page);
 }
 
 export async function POST(req: Request) {
