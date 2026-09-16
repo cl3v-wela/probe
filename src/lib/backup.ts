@@ -1,6 +1,6 @@
-// Desktop only: one zip carries every inspection, screenshot, favorite, and
-// plan so Probe's data can move to another machine. The archive is built and
-// unpacked by src-tauri/src/backup.rs; this side only picks the file.
+// Desktop only: one zip carries every inspection, screenshot, favorite,
+// plan, and folder so Probe's data can move to another machine. The archive
+// is built and unpacked by src-tauri/src/backup.rs; this side only picks the file.
 
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";

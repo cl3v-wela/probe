@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { CDPSession, Frame, Page } from "playwright";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { CDPSession, FileChooser, Frame, Page } from "playwright";
 
 /**
  * Streams the inspection browser's viewport into Probe, and takes input back.
@@ -32,6 +35,7 @@ type LiveButton = "left" | "middle" | "right";
 const BOUNDARY = "probe-frame";
 const IDLE_PING_MS = 4000;
 const MAX_INPUT_BODY = 64 * 1024;
+const MAX_CHOOSER_BODY = 32 * 1024 * 1024;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -55,6 +59,17 @@ export async function startLiveView(page: Page): Promise<LiveView | null> {
   // headed and Playwright reports no fixed viewport.
   let frameSize: { width: number; height: number } | null = null;
   const input = inputPump(page, () => page.viewportSize() ?? frameSize);
+  // A click on <input type=file> in the live panel cannot show Chromium's
+  // OS dialog. Playwright raises filechooser instead; we hold it until the
+  // panel posts a path (desktop) or the file bytes (web).
+  let pendingChooser: FileChooser | null = null;
+  const onChooser = (chooser: FileChooser) => {
+    if (pendingChooser) {
+      void pendingChooser.setFiles([]).catch(() => undefined);
+    }
+    pendingChooser = chooser;
+  };
+  page.on("filechooser", onChooser);
 
   const send = (res: ServerResponse, frame: Buffer) => {
     res.write(
@@ -109,6 +124,41 @@ export async function startLiveView(page: Page): Promise<LiveView | null> {
       res.end();
       return;
     }
+    if (url.pathname === `/chooser/${token}` && req.method === "GET") {
+      res.writeHead(200, { ...headers, "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          waiting: Boolean(pendingChooser),
+          multiple: Boolean(pendingChooser?.isMultiple()),
+        }),
+      );
+      return;
+    }
+    if (url.pathname === `/chooser/${token}` && req.method === "POST") {
+      void readBody(req, MAX_CHOOSER_BODY)
+        .then(async (body) => {
+          const chooser = pendingChooser;
+          pendingChooser = null;
+          if (!chooser) {
+            res.writeHead(409, { ...headers, "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "No file picker is open." }));
+            return;
+          }
+          const files = await filesFromChooserBody(body);
+          if (files.length === 0) {
+            await chooser.setFiles([]).catch(() => undefined);
+          } else {
+            await chooser.setFiles(files);
+          }
+          res.writeHead(200, { ...headers, "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        })
+        .catch(() => {
+          res.writeHead(400, headers);
+          res.end();
+        });
+      return;
+    }
     if (url.pathname === `/input/${token}` && req.method === "POST") {
       void readBody(req, MAX_INPUT_BODY)
         .then((body) => {
@@ -156,6 +206,7 @@ export async function startLiveView(page: Page): Promise<LiveView | null> {
   } catch {
     clearInterval(ping);
     page.off("framenavigated", onNavigated);
+    page.off("filechooser", onChooser);
     await cdp.detach().catch(() => undefined);
     return null;
   }
@@ -166,6 +217,8 @@ export async function startLiveView(page: Page): Promise<LiveView | null> {
     async stop() {
       clearInterval(ping);
       page.off("framenavigated", onNavigated);
+      page.off("filechooser", onChooser);
+      pendingChooser = null;
       input.close();
       await cdp.send("Page.stopScreencast").catch(() => undefined);
       await cdp.detach().catch(() => undefined);
@@ -174,6 +227,43 @@ export async function startLiveView(page: Page): Promise<LiveView | null> {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+async function filesFromChooserBody(body: string): Promise<string[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object") return [];
+  const payload = parsed as {
+    cancel?: boolean;
+    paths?: unknown;
+    files?: unknown;
+  };
+  if (payload.cancel) return [];
+  if (Array.isArray(payload.paths)) {
+    return payload.paths.filter(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    );
+  }
+  if (!Array.isArray(payload.files)) return [];
+  const dir = await mkdtemp(path.join(tmpdir(), "probe-upload-"));
+  const out: string[] = [];
+  for (const item of payload.files) {
+    if (!item || typeof item !== "object") continue;
+    const file = item as { name?: unknown; data?: unknown };
+    if (typeof file.data !== "string" || !file.data) continue;
+    const name =
+      typeof file.name === "string"
+        ? path.basename(file.name).replace(/[^\w.\-]+/g, "_")
+        : "upload.bin";
+    const dest = path.join(dir, name || "upload.bin");
+    await writeFile(dest, Buffer.from(file.data, "base64"));
+    out.push(dest);
+  }
+  return out;
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<string> {

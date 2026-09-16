@@ -12,7 +12,7 @@ export function ThemePicker() {
         Appearance
       </h2>
       <p className="mt-1 text-[12px] text-muted-foreground">
-        Applies to this window. Harbor keeps its own look.
+        Applies to this window.
       </p>
       <div className="mt-3 overflow-hidden rounded-[3px] border border-[var(--rule)]">
         {THEMES.map((item) => (

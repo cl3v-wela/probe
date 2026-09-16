@@ -1,6 +1,8 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { analyzeAudit, findingFromDom } from "./analyzer";
+import { appLabel, tryParseAppTarget } from "./app-target";
 import { collectDomIssues } from "./dom-scan";
+import { launchDesktopApp, type DesktopSession } from "./desktop";
 import { startLiveView, type LiveView } from "./live";
 import { probeForms, probeSave } from "./probes";
 import {
@@ -34,8 +36,11 @@ export async function runAudit(id: string): Promise<Audit> {
   }
 
   const started = Date.now();
+  const app = tryParseAppTarget(existing.targetUrl);
   existing.status = "running";
-  existing.progress = "Launching browser";
+  existing.progress = app
+    ? `Launching ${appLabel(app.executable)}`
+    : "Launching browser";
   existing.findings = [];
   existing.pages = [];
   await saveAudit(existing);
@@ -51,39 +56,50 @@ export async function runAudit(id: string): Promise<Audit> {
   const headed = Boolean(existing.headed);
 
   let browser: Browser | undefined;
+  let desktop: DesktopSession | undefined;
   let live: LiveView | null = null;
   try {
     await throwIfStopped(id);
-    browser = await launchBrowser(headed, steps.length > 0);
+    let page: Page;
+    let startUrl: URL;
+    if (app) {
+      desktop = await launchDesktopApp(app);
+      page = desktop.page;
+      startUrl = pageOrigin(page);
+    } else {
+      browser = await launchBrowser(headed, steps.length > 0);
+      startUrl = new URL(existing.targetUrl);
+      // A fixed viewport in a headed window is emulated, and Chromium re-applies
+      // that emulation on every fresh document, so the content visibly snaps
+      // between the window size and 1280×800. Headed runs size the window once
+      // at launch instead and let it be the viewport.
+      const context = await browser.newContext({
+        viewport: headed ? null : { width: 1280, height: 800 },
+        ignoreHTTPSErrors: true,
+      });
+      page = await context.newPage();
+    }
     await throwIfStopped(id);
-    const startUrl = new URL(existing.targetUrl);
-    // A fixed viewport in a headed window is emulated, and Chromium re-applies
-    // that emulation on every fresh document, so the content visibly snaps
-    // between the window size and 1280×800. Headed runs size the window once
-    // at launch instead and let it be the viewport.
-    const context = await browser.newContext({
-      viewport: headed ? null : { width: 1280, height: 800 },
-      ignoreHTTPSErrors: true,
-    });
-    const page = await context.newPage();
     const runtime = attachRuntime(page);
     // Mirrors the browser into the app while the run is live; optional.
     live = await startLiveView(page).catch(() => null);
     existing.liveUrl = live?.url;
 
-    existing.progress = `Opening ${shortPath(startUrl.href)}`;
-    existing.currentUrl = startUrl.href;
-    await saveAudit(existing);
-    try {
-      await page.goto(startUrl.href, {
-        waitUntil: "domcontentloaded",
-        timeout: PAGE_TIMEOUT_MS,
-      });
-      await delay(400);
-    } catch (error) {
-      runtime.pageErrors.push(
-        error instanceof Error ? error.message : String(error),
-      );
+    if (!app) {
+      existing.progress = `Opening ${shortPath(startUrl.href)}`;
+      existing.currentUrl = startUrl.href;
+      await saveAudit(existing);
+      try {
+        await page.goto(startUrl.href, {
+          waitUntil: "domcontentloaded",
+          timeout: PAGE_TIMEOUT_MS,
+        });
+        await delay(400);
+      } catch (error) {
+        runtime.pageErrors.push(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
     existing.currentUrl = page.url() || startUrl.href;
     await saveAudit(existing);
@@ -159,6 +175,7 @@ export async function runAudit(id: string): Promise<Audit> {
         !scripted && existing.interact,
         {
           stay: scripted,
+          skipMobile: scripted || Boolean(app),
           beforeShot: scripted ? () => settleScriptView(page, steps) : undefined,
         },
       );
@@ -221,6 +238,7 @@ export async function runAudit(id: string): Promise<Audit> {
   } finally {
     clearInterval(heartbeat);
     await live?.stop().catch(() => undefined);
+    await desktop?.close().catch(() => undefined);
     await browser?.close().catch(() => undefined);
   }
 }
@@ -228,7 +246,7 @@ export async function runAudit(id: string): Promise<Audit> {
 async function waitForContinue(audit: Audit, page: Page) {
   audit.status = "waiting";
   audit.progress =
-    "Waiting — finish password / OTP in the browser window, then press Continue in Probe.";
+    "Waiting — finish password / OTP in the live panel or app window, then press Continue in Probe.";
   audit.currentUrl = page.url();
   await saveAudit(audit);
   const deadline = Date.now() + PAUSE_TIMEOUT_MS;
@@ -349,7 +367,11 @@ async function inspectPage(
   origin: URL,
   runtime: Runtime,
   interact: boolean,
-  options: { stay?: boolean; beforeShot?: () => Promise<void> } = {},
+  options: {
+    stay?: boolean;
+    skipMobile?: boolean;
+    beforeShot?: () => Promise<void>;
+  } = {},
 ): Promise<{ result: PageResult; links: string[] }> {
   const loadStarted = Date.now();
   let status: number | null = null;
@@ -486,7 +508,7 @@ async function inspectPage(
     // Scripted runs already hold a viewport shot per step, and swapping the
     // viewport resizes the headed window, which reads as flicker. Only crawl
     // runs take the mobile shot, since that is where the layout finding matters.
-    if (!options.stay) {
+    if (!options.stay && !options.skipMobile) {
       await page.setViewportSize({ width: 390, height: 844 });
       await delay(200);
       await page.screenshot({
@@ -558,6 +580,14 @@ function networkFinding(options: {
       "Serve a real resource, or stop linking/requesting it. 404s in a primary flow are product bugs.",
     testCase: "The referenced URL returns 2xx.",
   };
+}
+
+function pageOrigin(page: Page): URL {
+  try {
+    return new URL(page.url());
+  } catch {
+    return new URL("http://desktop.local/");
+  }
 }
 
 function shortPath(href: string) {

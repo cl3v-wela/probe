@@ -6,6 +6,7 @@
 //!   probe-backup.json      manifest: format version, when, counts
 //!   audits/<id>/...        one folder per inspection
 //!   plans/<id>.json        plans
+//!   meta/folders.json      user folders and assignments
 //!
 //! Restore replaces the local data: the archive is unpacked next to the live
 //! folders first and swapped in only once it has fully extracted, so a bad or
@@ -23,7 +24,7 @@ use crate::store;
 
 pub const MANIFEST: &str = "probe-backup.json";
 const FORMAT: u32 = 1;
-const ROOTS: [&str; 2] = ["audits", "plans"];
+const ROOTS: [&str; 3] = ["audits", "plans", "meta"];
 /// Per-run transient markers; meaningless on another machine.
 const SKIP_FILES: [&str; 3] = ["heartbeat", "stop", "continue"];
 
@@ -147,7 +148,15 @@ pub fn clear(data_dir: &Path) -> Result<Summary, String> {
     let plans_dir = data_dir.join("plans");
     let audits = count(&audits_dir, |p| p.is_dir() && p.join("audit.json").is_file());
     let plans = count(&plans_dir, |p| p.extension().is_some_and(|ext| ext == "json"));
-    for name in ["audits", "plans", "restore.tmp", "audits.old", "plans.old"] {
+    for name in [
+        "audits",
+        "plans",
+        "meta",
+        "restore.tmp",
+        "audits.old",
+        "plans.old",
+        "meta.old",
+    ] {
         let path = data_dir.join(name);
         if path.exists() {
             fs::remove_dir_all(&path)
@@ -225,7 +234,7 @@ pub fn restore(data_dir: &Path, source: &Path) -> Result<Summary, String> {
         let _ = fs::remove_dir_all(&old);
         if root == "audits" {
             audits = count(&live, |p| p.is_dir() && p.join("audit.json").is_file());
-        } else {
+        } else if root == "plans" {
             plans = count(&live, |p| p.extension().is_some_and(|ext| ext == "json"));
         }
     }

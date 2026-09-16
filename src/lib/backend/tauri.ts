@@ -14,6 +14,7 @@ import { planFileName, renderPlanExport } from "@/lib/plans/report";
 import { EXPORT_META, type ExportFormat } from "@/lib/export/formats";
 import { currentPreparedBy } from "@/lib/operator";
 import { isKind, isPlatform } from "@/lib/plans/options";
+import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import {
   summarizeAudit,
@@ -92,6 +93,7 @@ export function createTauriBackend(): ProbeBackend {
         id,
         input: {
           label: input.label,
+          description: input.description ?? "",
           targetUrl: input.targetUrl,
           script: input.script.trim() ? redactScript(input.script) : "",
           raw: input.script,
@@ -135,6 +137,23 @@ export function createTauriBackend(): ProbeBackend {
     },
     deletePlan(id) {
       return invoke<void>("delete_plan", { id });
+    },
+    listFolders() {
+      return invoke<FolderLibrary>("list_folders");
+    },
+    createFolder(name) {
+      return invoke<Folder>("create_folder", { name });
+    },
+    renameFolder(id, name) {
+      return invoke<Folder>("rename_folder", { id, name });
+    },
+    deleteFolder(id) {
+      return invoke<void>("delete_folder", { id });
+    },
+    assignFolder(kind: FolderKind, itemId, folderId) {
+      return invoke<FolderLibrary>("assign_folder", { kind, itemId, folderId }).then(
+        () => undefined,
+      );
     },
     screenshotSrc(auditId, filename) {
       if (!auditsDir) return "";

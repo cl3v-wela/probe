@@ -7,6 +7,7 @@ import { readAiSettings } from "@/lib/ai/config";
 import { clearAuditForm, loadAuditForm, writeAuditForm } from "@/lib/audit-draft";
 import { backend } from "@/lib/backend";
 import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
+import { AutosizeTextarea } from "./autosize-textarea";
 import { StepLegend } from "./step-legend";
 import { Skeleton } from "./ui/skeleton";
 
@@ -15,6 +16,7 @@ fill Email you@company.com
 fill Password hunter2
 click Sign in
 pause
+upload Attachment C:\\docs\\invoice.pdf
 go to Enrollees`;
 
 export function WebAuditForm() {
@@ -50,12 +52,13 @@ function FormWithUrlError() {
 function Form({ initialError }: { initialError?: string }) {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [url, setUrl] = useState("");
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState("");
   const [headed, setHeaded] = useState(false);
   const [error, setError] = useState<string | undefined>(initialError);
-  const [busy, setBusy] = useState<"url" | "demo" | "draft" | null>(null);
+  const [busy, setBusy] = useState<"url" | "draft" | null>(null);
   const [ready, setReady] = useState(false);
   const drafting = useDraftPhases();
 
@@ -64,6 +67,7 @@ function Form({ initialError }: { initialError?: string }) {
     if (draft) {
       setUrl(draft.url);
       setName(draft.name ?? "");
+      setDescription(draft.description ?? "");
       setGoal(draft.goal ?? "");
       setScript(draft.script);
       setHeaded(draft.headed);
@@ -72,15 +76,16 @@ function Form({ initialError }: { initialError?: string }) {
   }, []);
 
   useEffect(() => {
-    if (!ready || busy === "url" || busy === "demo") return;
+    if (!ready || busy === "url") return;
     writeAuditForm({
       url,
       name: name.trim() || undefined,
+      description: description.trim() || undefined,
       goal,
       script,
       headed,
     });
-  }, [ready, busy, name, url, goal, script, headed]);
+  }, [ready, busy, name, description, url, goal, script, headed]);
 
   async function draft() {
     setBusy("draft");
@@ -107,22 +112,24 @@ function Form({ initialError }: { initialError?: string }) {
     }
   }
 
-  async function start(source: "url" | "demo", event: FormEvent) {
+  async function start(event: FormEvent) {
     event.preventDefault();
-    setBusy(source);
+    setBusy("url");
     setError(undefined);
     try {
       const audit = await backend().startAudit({
-        source,
-        url: source === "url" ? url : undefined,
+        source: "url",
+        url,
         label: name.trim() || undefined,
+        description: description.trim() || undefined,
         maxPages: 4,
         interact: true,
-        script: source === "url" ? script : undefined,
-        headed: source === "url" ? headed : false,
+        script,
+        headed,
       });
       clearAuditForm();
       setName("");
+      setDescription("");
       setUrl("");
       setGoal("");
       setScript("");
@@ -141,24 +148,26 @@ function Form({ initialError }: { initialError?: string }) {
           id="inspect-form"
           action="/api/audits"
           method="post"
-          onSubmit={(event) => start("url", event)}
-          className="flex min-w-0 flex-1 items-center gap-2"
+          onSubmit={start}
+          className="flex min-w-0 flex-1 items-start gap-2"
         >
           <input type="hidden" name="source" value="url" />
           <input type="hidden" name="maxPages" value="4" />
           <input type="hidden" name="interact" value="1" />
-          <label htmlFor="audit-name" className="shrink-0 text-[12px] text-muted-foreground">
+          <label htmlFor="audit-name" className="mt-1 shrink-0 text-[12px] text-muted-foreground">
             Name
           </label>
-          <input
+          <AutosizeTextarea
             id="audit-name"
             name="label"
+            minRows={1}
+            maxRows={4}
             placeholder="DCMU Churn"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className="probe-input w-40"
+            className="probe-input h-auto min-h-7 w-44 py-1 leading-4"
           />
-          <label htmlFor="target-url" className="shrink-0 text-[12px] text-muted-foreground">
+          <label htmlFor="target-url" className="mt-1 shrink-0 text-[12px] text-muted-foreground">
             URL
           </label>
           <input
@@ -176,19 +185,20 @@ function Form({ initialError }: { initialError?: string }) {
             {busy === "url" ? "Starting…" : "Inspect"}
           </button>
         </form>
-        <form
-          action="/api/audits"
-          method="post"
-          onSubmit={(event) => start("demo", event)}
-        >
-          <input type="hidden" name="source" value="demo" />
-          <input type="hidden" name="maxPages" value="4" />
-          <input type="hidden" name="interact" value="1" />
-          <button type="submit" className="probe-btn" disabled={busy !== null}>
-            {busy === "demo" ? "Starting…" : "Demo"}
-          </button>
-        </form>
       </div>
+      <label className="mt-1.5 flex items-center gap-2">
+        <span className="shrink-0 text-[12px] text-muted-foreground">Note</span>
+        <input
+          id="audit-description"
+          name="description"
+          form="inspect-form"
+          maxLength={200}
+          placeholder="What this test covers — shown in the sidebar"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          className="probe-input flex-1"
+        />
+      </label>
       <label className="mt-1.5 flex items-center gap-2 text-[12px] text-muted-foreground">
         <input
           type="checkbox"
@@ -239,15 +249,15 @@ function Form({ initialError }: { initialError?: string }) {
       {busy === "draft" ? (
         <ScriptSkeleton className="mt-1 min-h-28" />
       ) : (
-        <textarea
+        <AutosizeTextarea
           id="audit-script"
           name="script"
           form="inspect-form"
-          rows={6}
+          minRows={6}
           value={script}
           onChange={(event) => setScript(event.target.value)}
           placeholder={SCRIPT_HINT}
-          className="mt-1 min-h-28 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+          className="mt-1 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] leading-5 text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
         />
       )}
       <StepLegend className="mt-1.5" />

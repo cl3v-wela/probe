@@ -9,7 +9,7 @@ import type {
   ReleaseCall,
   Severity,
 } from "@/lib/audit/types";
-import { backend } from "@/lib/backend";
+import { backend, IS_TAURI } from "@/lib/backend";
 import { formatDate, formatShotTime, releaseCopy } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -340,6 +340,7 @@ function LiveBrowser({ url, waiting }: { url: string; waiting: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const send = useLiveInput(url.replace("/stream/", "/input/"));
+  const chooser = useLiveFileChooser(url.replace("/stream/", "/chooser/"));
 
   // Where on the page a point over the image lands, as fractions. The image
   // is letterboxed inside its box, so bars around it are clamped to the edge.
@@ -392,11 +393,13 @@ function LiveBrowser({ url, waiting }: { url: string; waiting: boolean }) {
           Live browser
           {!failed && open ? (
             <span className="font-normal normal-case tracking-normal">
-              {focused
-                ? "— keys go to the page"
-                : waiting
-                  ? "— click the page to type into it"
-                  : "— click to interact"}
+              {chooser.waiting
+                ? "— the page wants a file"
+                : focused
+                  ? "— keys go to the page"
+                  : waiting
+                    ? "— click the page to type into it"
+                    : "— click to interact"}
             </span>
           ) : null}
         </span>
@@ -415,6 +418,30 @@ function LiveBrowser({ url, waiting }: { url: string; waiting: boolean }) {
             running the inspection; the run itself is unaffected.
           </p>
         ) : (
+          <>
+          {chooser.waiting ? (
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] px-3 py-1.5">
+              <p className="text-[12px] text-muted-foreground">
+                Choose a file to attach. The live view cannot open the system picker.
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  className="text-[12px] text-muted-foreground underline-offset-2 hover:underline"
+                  onClick={() => void chooser.cancel()}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="probe-btn-primary"
+                  onClick={() => void chooser.pick()}
+                >
+                  Choose file…
+                </button>
+              </div>
+            </div>
+          ) : null}
           <div
             ref={frame}
             tabIndex={0}
@@ -471,6 +498,7 @@ function LiveBrowser({ url, waiting }: { url: string; waiting: boolean }) {
               onError={() => setFailed(true)}
             />
           </div>
+          </>
         )
       ) : null}
     </div>
@@ -495,6 +523,121 @@ type LiveInput =
  * sweeping pointer does not become hundreds of requests; clicks and keys
  * flush at once so they do not wait behind a move.
  */
+function useLiveFileChooser(chooserUrl: string) {
+  const [waiting, setWaiting] = useState(false);
+  const [multiple, setMultiple] = useState(false);
+  const prompted = useRef(false);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function poll() {
+      while (!cancelled) {
+        try {
+          const response = await fetch(chooserUrl, { cache: "no-store" });
+          const body = (await response.json()) as {
+            waiting?: boolean;
+            multiple?: boolean;
+          };
+          if (!cancelled) {
+            setWaiting(Boolean(body.waiting));
+            setMultiple(Boolean(body.multiple));
+          }
+        } catch {
+          if (!cancelled) setWaiting(false);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+    }
+    void poll();
+    return () => {
+      cancelled = true;
+    };
+  }, [chooserUrl]);
+
+  async function post(payload: unknown) {
+    await fetch(chooserUrl, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async function pick() {
+    if (IS_TAURI) {
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const picked = await open({
+          multiple,
+          directory: false,
+        });
+        const paths =
+          picked == null ? [] : Array.isArray(picked) ? picked : [picked];
+        await post(paths.length ? { paths } : { cancel: true });
+      } catch {
+        await post({ cancel: true });
+      }
+      return;
+    }
+    const input = fileInput.current ?? document.createElement("input");
+    input.type = "file";
+    input.multiple = multiple;
+    input.style.display = "none";
+    if (!fileInput.current) {
+      document.body.append(input);
+      fileInput.current = input;
+    }
+    input.onchange = async () => {
+      const list = [...(input.files ?? [])];
+      input.value = "";
+      if (list.length === 0) {
+        await post({ cancel: true });
+        return;
+      }
+      const files = await Promise.all(
+        list.map(async (file) => ({
+          name: file.name,
+          data: await readFileAsBase64(file),
+        })),
+      );
+      await post({ files });
+    };
+    input.click();
+  }
+
+  useEffect(() => {
+    if (waiting && IS_TAURI && !prompted.current) {
+      prompted.current = true;
+      void pick();
+    }
+    if (!waiting) prompted.current = false;
+    // pick is recreated each render; only react to waiting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, multiple]);
+
+  useEffect(() => {
+    return () => {
+      fileInput.current?.remove();
+      fileInput.current = null;
+    };
+  }, []);
+
+  return { waiting, pick, cancel: () => post({ cancel: true }) };
+}
+
+function readFileAsBase64(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function useLiveInput(inputUrl: string) {
   const pending = useRef<LiveInput[]>([]);
   const timer = useRef<number | null>(null);

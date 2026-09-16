@@ -298,6 +298,7 @@ pub fn update_audit(
     data_dir: &Path,
     id: &str,
     label: &str,
+    description: Option<&str>,
     target_url: &str,
     script: &str,
     raw: &str,
@@ -317,9 +318,20 @@ pub fn update_audit(
     }
     let target_url = target_url.trim();
     if target_url.is_empty() {
-        return Err("Enter a URL.".into());
+        return Err("Enter a URL or app path.".into());
     }
     audit["label"] = Value::String(label.to_string());
+    let description = description
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if description.is_empty() {
+        audit.as_object_mut().map(|obj| obj.remove("description"));
+    } else {
+        let clipped: String = description.chars().take(200).collect();
+        audit["description"] = Value::String(clipped);
+    }
     audit["targetUrl"] = Value::String(target_url.to_string());
     audit["headed"] = Value::Bool(headed);
     if script.trim().is_empty() {

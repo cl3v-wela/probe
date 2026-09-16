@@ -12,12 +12,16 @@ import type {
   DesktopPlan,
   DesktopPlatform,
 } from "@/lib/plans/types";
+import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
+
+export type { Folder, FolderKind, FolderLibrary };
 
 export type AuditSummary = {
   id: string;
   createdAt: string;
   targetUrl: string;
   label: string;
+  description?: string;
   favorite: boolean;
   status: AuditStatus;
   score?: number;
@@ -45,11 +49,12 @@ export type DraftStepsInput = {
 };
 
 export type StartAuditInput = {
-  source: "demo" | "url";
+  source: "demo" | "url" | "app";
   url?: string;
   maxPages?: number;
   interact?: boolean;
   label?: string;
+  description?: string;
   script?: string;
   headed?: boolean;
 };
@@ -79,6 +84,15 @@ export interface ProbeBackend {
   createPlan(input: CreatePlanInput): Promise<DesktopPlan>;
   renamePlan(id: string, appName: string): Promise<DesktopPlan>;
   deletePlan(id: string): Promise<void>;
+  listFolders(): Promise<FolderLibrary>;
+  createFolder(name: string): Promise<Folder>;
+  renameFolder(id: string, name: string): Promise<Folder>;
+  deleteFolder(id: string): Promise<void>;
+  assignFolder(
+    kind: FolderKind,
+    itemId: string,
+    folderId: string | null,
+  ): Promise<void>;
   /** A URL the webview can load for a stored screenshot. */
   screenshotSrc(auditId: string, filename: string): string;
   /** PNG as a data URI for embedding in an HTML/PDF report. */
@@ -105,6 +119,7 @@ export function summarizeAudit(audit: Audit): AuditSummary {
     createdAt: audit.createdAt,
     targetUrl: audit.targetUrl,
     label: audit.label,
+    description: audit.description,
     favorite: Boolean(audit.favorite),
     status: audit.status,
     score: audit.score,

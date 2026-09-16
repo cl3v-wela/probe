@@ -12,6 +12,7 @@ import { AuditEditForm } from "./audit-edit-form";
 import { AuditReport } from "./audit-report";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
 import { DeleteDialog } from "./confirm-delete";
+import { FolderMenuItems } from "./folder-actions";
 import { ExportMenuItems, useExportReport } from "./export-actions";
 import { EmptyPane, Screen } from "./shell/screen";
 import { useToast } from "./shell/toast";
@@ -126,7 +127,13 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
     return (
       <Screen
         title={audit.label}
-        description={editing ? "Edit" : meta}
+        description={
+          editing
+            ? "Edit"
+            : audit.description
+              ? `${audit.description} · ${meta}`
+              : meta
+        }
         actions={
           <span className="flex items-center gap-1.5">
             <FavoriteButton audit={audit} onChange={setFavorite} />
@@ -300,6 +307,7 @@ function AuditActions({ audit }: { audit: Audit }) {
           </>
         ) : null}
         <ActionMenuSeparator />
+        <FolderMenuItems kind="audits" itemId={audit.id} disabled={locked} />
         <ActionMenuItem disabled={locked} onSelect={() => setDeleteOpen(true)}>
           Delete
         </ActionMenuItem>

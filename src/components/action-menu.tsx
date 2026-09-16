@@ -52,14 +52,13 @@ export function ActionMenu({
         >
           <Ellipsis className="size-3.5" strokeWidth={1.75} />
         </button>
-        {open ? (
-          <div
-            role="menu"
-            className="absolute top-full right-0 z-20 mt-1 min-w-44 border border-[var(--rule)] bg-[var(--paper)] py-1 shadow-sm"
-          >
-            {children}
-          </div>
-        ) : null}
+        <div
+          role="menu"
+          hidden={!open}
+          className="absolute top-full right-0 z-20 mt-1 min-w-44 border border-[var(--rule)] bg-[var(--paper)] py-1 shadow-sm"
+        >
+          {children}
+        </div>
       </span>
     </CloseMenu.Provider>
   );

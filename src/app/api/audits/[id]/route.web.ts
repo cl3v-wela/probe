@@ -29,6 +29,7 @@ export async function PATCH(
   const { id } = await params;
   const body = (await req.json().catch(() => null)) as {
     label?: string;
+    description?: string;
     targetUrl?: string;
     script?: string;
     headed?: boolean;
@@ -48,6 +49,7 @@ export async function PATCH(
       if (!current) throw new Error("Inspection not found");
       const audit = await updateAudit(id, {
         label: body.label ?? current.label,
+        description: body.description ?? current.description,
         targetUrl: body.targetUrl ?? current.targetUrl,
         script: body.script ?? (await auditScript(id)),
         headed: body.headed ?? Boolean(current.headed),

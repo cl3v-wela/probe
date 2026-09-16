@@ -5,6 +5,7 @@ const COMMANDS: { form: string; meaning: string }[] = [
   { form: "goto <url>", meaning: "Open a page. go to <name> clicks a link or menu item instead." },
   { form: "click <label>", meaning: "Press a button, link, tab, or row action by its visible name." },
   { form: "fill <field> <value>", meaning: "Type into a field, or pick that option from a dropdown." },
+  { form: "upload <field> <path>", meaning: "Attach a local file to an upload field. Do not click Browse — that opens a dialog the script cannot use." },
   { form: "see <field> [is <value>]", meaning: "Check the field exists, or that its value contains the text. Use equals for a whole-value match." },
   { form: "remember <field> as <name>", meaning: "Keep the field’s value; reuse it later as {name} (compared exactly). Also url / title." },
   { form: "press <key>", meaning: "Send one key to the page: Escape, Enter, Tab, Control+S." },

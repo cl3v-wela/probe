@@ -53,7 +53,7 @@ export function RenameTitle({
           }
           if (event.key === "Escape") setText(value);
         }}
-        className="min-w-0 max-w-[16rem] bg-transparent text-[13px] font-semibold tracking-tight outline-none focus-visible:border-b focus-visible:border-[var(--seal)] disabled:opacity-60"
+        className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold tracking-tight outline-none focus-visible:border-b focus-visible:border-[var(--seal)] disabled:opacity-60"
       />
       {dirty || busy ? (
         <button

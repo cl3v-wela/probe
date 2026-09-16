@@ -6,18 +6,27 @@ import { useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate, releaseCopy } from "@/lib/format";
-import { backend, pinnedFirst, type AuditSummary } from "@/lib/backend";
+import {
+  backend,
+  pinnedFirst,
+  type AuditSummary,
+  type FolderLibrary,
+} from "@/lib/backend";
+import { folderName } from "@/lib/folders/types";
 
 export function RecentAudits() {
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
+  const [library, setLibrary] = useState<FolderLibrary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    backend()
-      .listAudits()
-      .then((list) => {
-        if (!cancelled) setAudits(list);
+    Promise.all([backend().listAudits(), backend().listFolders()])
+      .then(([list, folders]) => {
+        if (!cancelled) {
+          setAudits(list);
+          setLibrary(folders);
+        }
       })
       .catch((caught) => {
         if (!cancelled) {
@@ -38,23 +47,29 @@ export function RecentAudits() {
   }
 
   if (audits === null) {
-    return <SkeletonTable rows={5} columns={5} />;
+    return <SkeletonTable rows={5} columns={6} />;
   }
 
   if (audits.length === 0) {
     return (
       <EmptyPane title="No inspections">
-        Paste a product URL above, or run Demo to inspect Harbor.
+        Paste a product URL above to start an inspection.
       </EmptyPane>
     );
   }
 
   return (
-    <AuditTable audits={audits} />
+    <AuditTable audits={audits} library={library} />
   );
 }
 
-function AuditTable({ audits }: { audits: AuditSummary[] }) {
+function AuditTable({
+  audits,
+  library,
+}: {
+  audits: AuditSummary[];
+  library: FolderLibrary | null;
+}) {
   const router = useRouter();
 
   return (
@@ -62,6 +77,7 @@ function AuditTable({ audits }: { audits: AuditSummary[] }) {
       <thead>
         <tr>
           <th>Inspection</th>
+          <th>Folder</th>
           <th>Status</th>
           <th>Score</th>
           <th>Findings</th>
@@ -84,8 +100,20 @@ function AuditTable({ audits }: { audits: AuditSummary[] }) {
                     strokeWidth={1.75}
                   />
                 ) : null}
-                {audit.label}
+                <span className="min-w-0">
+                  <span className="block truncate">{audit.label}</span>
+                  {audit.description ? (
+                    <span className="block truncate text-[12px] font-normal text-muted-foreground">
+                      {audit.description}
+                    </span>
+                  ) : null}
+                </span>
               </span>
+            </td>
+            <td className="text-muted-foreground">
+              {library
+                ? folderName(library, library.assignments.audits[audit.id]) ?? "—"
+                : "—"}
             </td>
             <td className="text-muted-foreground">
               {audit.status === "completed"

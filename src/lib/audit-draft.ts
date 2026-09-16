@@ -5,6 +5,7 @@ export type AuditDraft = {
   id?: string;
   url: string;
   name?: string;
+  description?: string;
   goal?: string;
   script: string;
   headed: boolean;

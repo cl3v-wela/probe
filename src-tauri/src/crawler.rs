@@ -17,6 +17,7 @@ pub struct StartAuditInput {
     pub max_pages: Option<u32>,
     pub interact: Option<bool>,
     pub label: Option<String>,
+    pub description: Option<String>,
     pub script: Option<String>,
     pub headed: Option<bool>,
 }
@@ -105,10 +106,13 @@ pub fn start(
     }
 
     let mut command = Command::new(node);
+    command.arg(&script);
+    if input.source == "app" || target_url.starts_with("app:") {
+        command.arg("--app").arg(target_url);
+    } else {
+        command.arg("--url").arg(target_url);
+    }
     command
-        .arg(&script)
-        .arg("--url")
-        .arg(target_url)
         .arg("--max-pages")
         .arg(input.max_pages.unwrap_or(4).to_string())
         .arg("--interact")
@@ -123,6 +127,13 @@ pub fn start(
         .stderr(Stdio::piped());
     if let Some(label) = input.label.as_deref().filter(|l| !l.trim().is_empty()) {
         command.arg("--label").arg(label);
+    }
+    if let Some(description) = input
+        .description
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        command.arg("--description").arg(description);
     }
     if let Some(script) = input.script.as_deref().filter(|s| !s.trim().is_empty()) {
         command.arg("--script").arg(script);

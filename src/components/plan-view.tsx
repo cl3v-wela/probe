@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/format";
 import type { DesktopPlan, PlanCase } from "@/lib/plans/types";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
 import { DeleteDialog } from "./confirm-delete";
+import { FolderMenuItems } from "./folder-actions";
 import { ExportMenuItems, useExportReport } from "./export-actions";
 import { RenameTitle } from "./rename-title";
 import { EmptyPane, Screen } from "./shell/screen";
@@ -145,6 +146,7 @@ function PlanActions({ plan }: { plan: DesktopPlan }) {
           onPdf={() => void exported.printPdf()}
         />
         <ActionMenuSeparator />
+        <FolderMenuItems kind="plans" itemId={plan.id} disabled={locked} />
         <ActionMenuItem disabled={locked} onSelect={() => setDeleteOpen(true)}>
           Delete
         </ActionMenuItem>

@@ -1,6 +1,7 @@
 mod backup;
 mod crawler;
 mod device;
+mod folders;
 mod sandbox;
 mod store;
 
@@ -93,6 +94,7 @@ fn save_plan(state: State<'_, AppState>, plan: Value) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 struct UpdateAuditInput {
     label: String,
+    description: Option<String>,
     target_url: String,
     script: String,
     raw: String,
@@ -127,6 +129,7 @@ fn update_audit(
         &state.data_dir,
         &id,
         &input.label,
+        input.description.as_deref(),
         &input.target_url,
         &input.script,
         &input.raw,
@@ -150,12 +153,56 @@ fn rename_plan(
 
 #[tauri::command]
 fn delete_audit(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    store::delete_audit(&state.data_dir, &id)
+    store::delete_audit(&state.data_dir, &id)?;
+    folders::unassign(&state.data_dir, "audits", &id);
+    Ok(())
 }
 
 #[tauri::command]
 fn delete_plan(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    store::delete_plan(&state.data_dir, &id)
+    store::delete_plan(&state.data_dir, &id)?;
+    folders::unassign(&state.data_dir, "plans", &id);
+    Ok(())
+}
+
+#[tauri::command]
+fn list_folders(state: State<'_, AppState>) -> Result<Value, String> {
+    folders::list_value(&state.data_dir)
+}
+
+#[tauri::command]
+fn create_folder(state: State<'_, AppState>, name: String) -> Result<Value, String> {
+    serde_json::to_value(folders::create(&state.data_dir, &name)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_folder(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<Value, String> {
+    serde_json::to_value(folders::rename(&state.data_dir, &id, &name)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    folders::delete(&state.data_dir, &id)
+}
+
+#[tauri::command]
+fn assign_folder(
+    state: State<'_, AppState>,
+    kind: String,
+    itemId: String,
+    folderId: Option<String>,
+) -> Result<Value, String> {
+    serde_json::to_value(folders::assign(
+        &state.data_dir,
+        &kind,
+        &itemId,
+        folderId.as_deref(),
+    )?)
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -180,12 +227,17 @@ async fn start_audit(
             .or_else(|| Some("Harbor (demo product)".to_string()));
         (state.demo_url.clone(), StartAuditInput { label, ..input })
     } else {
+        let missing = if input.source == "app" {
+            "Choose an app to inspect."
+        } else {
+            "Paste a URL to inspect."
+        };
         let url = input
             .url
             .clone()
             .map(|u| u.trim().to_string())
             .filter(|u| !u.is_empty())
-            .ok_or("Paste a URL to inspect.")?;
+            .ok_or(missing)?;
         (url, input)
     };
 
@@ -245,6 +297,10 @@ async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, St
             .get("label")
             .and_then(Value::as_str)
             .map(str::to_string),
+        description: previous
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         script,
         // Not carried over: older scripted runs had the window forced on.
         headed: None,
@@ -253,12 +309,18 @@ async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, St
     let node = crawler::find_node().ok_or(crawler::NODE_MISSING)?;
     let crawler_dir = state.crawler_dir.clone();
     let data_dir = state.data_dir.clone();
+    let folder_dir = state.data_dir.clone();
+    let previous_id = id;
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         crawler::start(&node, &crawler_dir, &data_dir, &url, &input)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if let Some(next_id) = result.get("id").and_then(Value::as_str) {
+        folders::copy_assignment(&folder_dir, "audits", &previous_id, next_id);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -344,6 +406,11 @@ pub fn run() {
             rename_plan,
             delete_audit,
             delete_plan,
+            list_folders,
+            create_folder,
+            rename_folder,
+            delete_folder,
+            assign_folder,
             read_audit_file,
             start_audit,
             continue_audit,

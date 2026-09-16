@@ -26,6 +26,7 @@ goto <path-or-url>
 go to <link-or-button-name>
 click <label>
 fill <field> <value>
+upload <field> <file-path>
 see <field>
 see <field> is <value>
 see <field> equals <value>
@@ -44,6 +45,7 @@ Rules:
 - wait is a delay in ms, or text that must be painted on screen.
 - press sends one key to the page (press Escape, press Enter, press Control+S). In Frappe child tables, click "Add Row", fill the column, then press Escape to close the row before Save.
 - Quote a field or value that has spaces: fill "Send by" "Selected Students".
+- upload attaches a file from this computer to a file field. Use the field label and a full path: upload Attachment C:\\docs\\invoice.pdf. Quote the path if it has spaces. Do not click Browse or Choose File — that opens an OS dialog the script cannot use. attach is the same as upload.
 - remember reads a field's current value (or the page url / title) and keeps it under a name. Reuse it in a later line as {name}, e.g. remember "Student Name" as who … see Student is {who}. Only use {name} after the line that remembers it. Use this whenever the task says to compare, verify, match, or reuse a value shown on one page in another place.
 - Prefer real paths when obvious (/login, /app). Otherwise click the visible name (go to Enrollees).
 - Do not invent extra tours. Cover only what they asked.`;

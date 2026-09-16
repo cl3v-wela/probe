@@ -73,6 +73,8 @@ export type Audit = {
   updatedAt: string;
   targetUrl: string;
   label: string;
+  /** Short note so a truncated title still makes sense in lists. */
+  description?: string;
   /** Pinned to the top of lists by the user. */
   favorite?: boolean;
   status: AuditStatus;
@@ -100,6 +102,7 @@ export type Audit = {
 export type CreateAuditInput = {
   targetUrl: string;
   label?: string;
+  description?: string;
   maxPages?: number;
   interact?: boolean;
   script?: string;
@@ -108,7 +111,17 @@ export type CreateAuditInput = {
 
 export type UpdateAuditInput = {
   label: string;
+  description?: string;
   targetUrl: string;
   script: string;
   headed: boolean;
 };
+
+const DESCRIPTION_MAX = 200;
+
+/** One line, optional. Empty becomes undefined. */
+export function cleanDescription(value?: string) {
+  const next = (value ?? "").trim().replace(/\s+/g, " ");
+  if (!next) return undefined;
+  return next.length > DESCRIPTION_MAX ? next.slice(0, DESCRIPTION_MAX) : next;
+}

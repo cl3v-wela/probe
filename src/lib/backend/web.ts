@@ -1,4 +1,5 @@
 import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
+import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import { readOperatorName } from "@/lib/operator";
 import type {
@@ -157,6 +158,29 @@ export function createWebBackend(): ProbeBackend {
     deletePlan: (id) =>
       fetch(`/api/plans/${id}`, { method: "DELETE" }).then((response) =>
         readJson<{ ok: boolean }>(response).then(() => undefined),
+      ),
+    listFolders: () =>
+      fetch("/api/folders", { cache: "no-store" }).then((r) =>
+        readJson<FolderLibrary>(r),
+      ),
+    createFolder: (name) => postJson<Folder>("/api/folders", { name }),
+    renameFolder: (id, name) =>
+      fetch(`/api/folders/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      }).then((response) => readJson<Folder>(response)),
+    deleteFolder: (id) =>
+      fetch(`/api/folders/${id}`, { method: "DELETE" }).then((response) =>
+        readJson<{ ok: boolean }>(response).then(() => undefined),
+      ),
+    assignFolder: (kind: FolderKind, itemId, folderId) =>
+      fetch("/api/folders/assign", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, itemId, folderId }),
+      }).then((response) =>
+        readJson<FolderLibrary>(response).then(() => undefined),
       ),
     screenshotSrc: (auditId, filename) =>
       `/api/audits/${auditId}/files/${filename}`,

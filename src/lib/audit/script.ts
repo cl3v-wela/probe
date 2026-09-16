@@ -1,3 +1,6 @@
+import { access, constants, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "playwright";
 import {
   describeStep,
@@ -39,8 +42,8 @@ export async function settleScriptView(page: Page, steps: ScriptStep[]) {
   const lastField = [...steps]
     .reverse()
     .find(
-      (step): step is Extract<ScriptStep, { kind: "see" | "fill" }> =>
-        step.kind === "see" || step.kind === "fill",
+      (step): step is Extract<ScriptStep, { kind: "see" | "fill" | "upload" }> =>
+        step.kind === "see" || step.kind === "fill" || step.kind === "upload",
     );
   if (!lastField) return;
   const names = fieldNames(lastField.target);
@@ -157,6 +160,8 @@ function resolveStep(step: ScriptStep, memory: Map<string, Remembered>): ScriptS
       return { ...step, target: swap(step.target) };
     case "fill":
       return { ...step, target: swap(step.target), value: swap(step.value) };
+    case "upload":
+      return { ...step, target: swap(step.target), path: swap(step.path) };
     case "see":
       return {
         ...step,
@@ -253,6 +258,10 @@ async function runStep(
     // Handled in runScript, which owns the memory.
     return;
   }
+  if (step.kind === "upload") {
+    await uploadTarget(page, step.target, step.path);
+    return;
+  }
   await fillTarget(page, step.target, step.value);
 }
 
@@ -262,7 +271,7 @@ async function readTarget(page: Page, target: string) {
   const names = fieldNames(target);
   const started = Date.now();
   const find = async () => {
-    const locator = await locateSee(page, names, desk, true);
+    const locator = await locateSee(page, names, desk);
     return locator && !(await isSectionHead(locator)) ? locator : null;
   };
   while (Date.now() - started < 10_000) {
@@ -409,7 +418,71 @@ async function clickTarget(page: Page, target: string) {
     await found.click({ timeout: 8000 });
     return;
   }
+  if (await clickListedItem(page, target)) return;
   throw new Error(await missingControl("click", target, page));
+}
+
+/** Table / list rows are not buttons. Click the cell, the row, or View in that row. */
+async function clickListedItem(page: Page, target: string) {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    for (const name of clickNames(target)) {
+      if (await clickTextOnce(page, name)) return true;
+    }
+    await sleep(200);
+  }
+  return false;
+}
+
+async function clickTextOnce(page: Page, name: string) {
+  const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, "i");
+  const cells = page
+    .locator("td, th, [role='cell'], [role='gridcell'], [role='rowheader']")
+    .filter({ hasText: exact })
+    .filter({ visible: true });
+  if ((await cells.count()) > 0) {
+    const cell = cells.first();
+    const row = await rowAround(cell);
+    await cell.scrollIntoViewIfNeeded().catch(() => undefined);
+    try {
+      await cell.click({ timeout: 4000 });
+      return true;
+    } catch {
+      if (row) {
+        const action = row
+          .getByRole("link")
+          .or(row.getByRole("button"))
+          .filter({ hasText: /^(view|open|details|show)$/i })
+          .first();
+        if ((await action.count()) > 0) {
+          await action.click({ timeout: 4000 });
+          return true;
+        }
+        await row.click({ timeout: 4000 });
+        return true;
+      }
+    }
+  }
+
+  const text = page.getByText(name, { exact: true }).filter({ visible: true });
+  if ((await text.count()) > 0) {
+    const node = text.first();
+    await node.scrollIntoViewIfNeeded().catch(() => undefined);
+    await node.click({ timeout: 4000 });
+    return true;
+  }
+  return false;
+}
+
+async function rowAround(cell: Locator) {
+  for (const selector of [
+    "xpath=ancestor::tr[1]",
+    "xpath=ancestor::*[@role='row'][1]",
+  ]) {
+    const row = cell.locator(selector);
+    if ((await row.count()) > 0) return row.first();
+  }
+  return null;
 }
 
 function loginSubmitLocators(page: Page) {
@@ -497,7 +570,7 @@ async function seeTarget(
   let matched: Locator | null = null;
 
   const check = async () => {
-    const locator = await locateSee(page, names, desk, value !== undefined);
+    const locator = await locateSee(page, names, desk, value);
     if (!locator) return "miss" as const;
     found = true;
     matched = locator;
@@ -507,6 +580,9 @@ async function seeTarget(
       return "heading" as const;
     }
     lastActual = await readFieldValue(locator);
+    if (!lastActual) {
+      lastActual = (await locator.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+    }
     headingOnly = false;
     return valuesMatch(lastActual, value, exact) ? ("ok" as const) : ("wrong" as const);
   };
@@ -603,7 +679,7 @@ async function locateSee(
   page: Page,
   names: string[],
   desk: boolean,
-  wantValue: boolean,
+  value?: string,
 ) {
   if (desk) {
     const controls = deskControlLocators(page, names);
@@ -622,8 +698,10 @@ async function locateSee(
   if (visible && !(await isSectionHead(visible))) return visible;
   const attached = await firstMatch(fields, false);
   if (attached && !(await isSectionHead(attached))) return attached;
-  if (wantValue) return null;
-  const landmark = await firstMatch(seeLandmarks(page, names), false);
+  if (value !== undefined) {
+    return locateLabeledValue(page, names, value);
+  }
+  const landmark = await firstMatch(seeLandmarks(page, names), true);
   if (landmark) return landmark;
   return locateByShownValue(page, names);
 }
@@ -739,8 +817,50 @@ function seeLandmarks(page: Page, names: string[]) {
     return [
       page.locator(".control-label, .label-area, label").filter({ hasText: exact }),
       page.locator(".section-head").filter({ hasText: loose }),
+      page.getByText(name, { exact: true }),
+      page.getByText(loose),
+      page.locator("body").filter({ hasText: loose }),
     ];
   });
+}
+
+/** Smallest visible node that contains both the label and the expected value. */
+async function locateLabeledValue(page: Page, names: string[], value: string) {
+  const found = await page
+    .evaluate(
+      ({ labels, value: expected }) => {
+        const fold = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+        const wants = labels.map(fold).filter((item) => item.length > 0);
+        const wantVal = fold(expected);
+        if (!wants.length || !wantVal) return false;
+        const nodes = document.querySelectorAll<HTMLElement>("body *");
+        let best: HTMLElement | null = null;
+        let bestLen = Infinity;
+        for (const el of nodes) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const text = fold(el.innerText || "");
+          if (!text || text.length > 280) continue;
+          if (!wants.some((want) => text.includes(want))) continue;
+          if (!text.includes(wantVal)) continue;
+          if (text.length < bestLen) {
+            best = el;
+            bestLen = text.length;
+          }
+        }
+        document
+          .querySelectorAll("[data-probe-see]")
+          .forEach((el) => el.removeAttribute("data-probe-see"));
+        if (!best) return false;
+        best.setAttribute("data-probe-see", "1");
+        return true;
+      },
+      { labels: names, value },
+    )
+    .catch(() => false);
+  if (!found) return null;
+  const loc = page.locator("[data-probe-see='1']").first();
+  return (await loc.count()) > 0 ? loc : null;
 }
 
 async function firstMatch(locators: Locator[], visibleOnly: boolean) {
@@ -828,6 +948,149 @@ function valuesMatch(actual: string, expected: string, exact = false) {
   if (yes.includes(want) && yes.includes(have)) return true;
   if (no.includes(want) && no.includes(have)) return true;
   return false;
+}
+
+async function uploadTarget(page: Page, target: string, filePath: string) {
+  const resolved = await resolveLocalFile(filePath);
+  const desk = (await isDeskPage(page)) && !isLoginUrl(page.url());
+  if (await tryUpload(page, target, resolved, desk, desk ? 2500 : 8000)) return;
+  if (desk) {
+    const uploaded = await searchDeskTabs(page, true, async () =>
+      tryUpload(page, target, resolved, true, 1200),
+    );
+    if (uploaded) return;
+  }
+  throw new Error(await missingControl("upload", target, page));
+}
+
+async function tryUpload(
+  page: Page,
+  target: string,
+  filePath: string,
+  desk: boolean,
+  timeout: number,
+) {
+  const names = fieldNames(target);
+  const input = await firstExisting(fileLocators(page, names, desk), timeout);
+  if (input) {
+    await attachFile(page, input, filePath);
+    return true;
+  }
+  if (await openAttachControl(page, names, desk)) {
+    const afterClick = await firstExisting(
+      [
+        page.locator(".modal input[type='file']"),
+        page.locator("[role='dialog'] input[type='file']"),
+        page.locator(".file-uploader input[type='file']"),
+        ...fileLocators(page, names, desk),
+        page.locator("input[type='file']"),
+      ],
+      4000,
+    );
+    if (afterClick) {
+      await attachFile(page, afterClick, filePath);
+      return true;
+    }
+  }
+  return false;
+}
+
+function fileLocators(page: Page, names: string[], desk: boolean) {
+  const byAttr = names.flatMap((name) => [
+    page.locator(
+      `input[type="file"][name="${cssEscape(name)}" i], input[type="file"][id="${cssEscape(name)}" i], input[type="file"][aria-label="${cssEscape(name)}" i]`,
+    ),
+    page.getByLabel(name, { exact: true }).locator("input[type='file']"),
+    page
+      .locator("label")
+      .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*\\*?\\s*$`, "i") })
+      .locator("xpath=ancestor::*[self::label or contains(@class,'form-group') or contains(@class,'frappe-control')][1]")
+      .locator("input[type='file']"),
+  ]);
+  const deskFiles = desk
+    ? deskHosts(page, names).map((host) => host.locator("input[type='file']"))
+    : [];
+  const loose = names.flatMap((name) => [
+    page.getByLabel(name, { exact: false }).locator("input[type='file']"),
+    page
+      .locator(".frappe-control, .form-group")
+      .filter({ hasText: new RegExp(escapeRegExp(name), "i") })
+      .locator("input[type='file']"),
+  ]);
+  return [...byAttr, ...deskFiles, ...loose];
+}
+
+async function openAttachControl(page: Page, names: string[], desk: boolean) {
+  const hosts = desk ? deskHosts(page, names) : [];
+  const buttons = [
+    ...hosts.flatMap((host) => [
+      host.getByRole("button", { name: /attach|upload|choose|browse|select file/i }),
+      host.locator(
+        ".btn-attach, .btn-file-upload, .attached-file, [data-action='attach']",
+      ),
+    ]),
+    ...names.flatMap((name) => [
+      page.getByRole("button", {
+        name: new RegExp(
+          `(attach|upload|choose file|browse).{0,24}${escapeRegExp(name)}|${escapeRegExp(name)}.{0,24}(attach|upload|choose file|browse)`,
+          "i",
+        ),
+      }),
+    ]),
+  ];
+  for (const button of buttons) {
+    const visible = button.filter({ visible: true });
+    if ((await visible.count().catch(() => 0)) === 0) continue;
+    await visible.first().click({ timeout: 3000 }).catch(() => undefined);
+    await sleep(400);
+    return true;
+  }
+  return false;
+}
+
+async function attachFile(page: Page, input: Locator, filePath: string) {
+  await input.setInputFiles(filePath);
+  await sleep(400);
+  const modal = page.locator(".modal, [role='dialog']").filter({ visible: true });
+  if ((await modal.count().catch(() => 0)) === 0) return;
+  const confirm = modal.getByRole("button", { name: /^(upload|attach)$/i });
+  if ((await confirm.count().catch(() => 0)) === 0) return;
+  await confirm.first().click({ timeout: 3000 }).catch(() => undefined);
+  await sleep(400);
+}
+
+async function firstExisting(locators: Locator[], timeout: number) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    for (const locator of locators) {
+      if ((await locator.count().catch(() => 0)) > 0) return locator.first();
+    }
+    await sleep(120);
+  }
+  return null;
+}
+
+async function resolveLocalFile(raw: string) {
+  let value = raw.trim();
+  if (!value) throw new Error("upload needs a file path.");
+  if (/^https?:\/\//i.test(value)) {
+    throw new Error("upload needs a file on this computer, not a URL.");
+  }
+  if (value.startsWith("file://")) {
+    value = fileURLToPath(value);
+  }
+  const resolved = path.resolve(value);
+  try {
+    const info = await stat(resolved);
+    if (!info.isFile()) throw new Error(`“${resolved}” is not a file.`);
+    await access(resolved, constants.R_OK);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("not a file")) throw error;
+    throw new Error(
+      `File not found: ${resolved}. Use the full path, quoted if it has spaces (upload Attachment "C:\\docs\\invoice.pdf").`,
+    );
+  }
+  return resolved;
 }
 
 async function fillTarget(page: Page, target: string, value: string) {
@@ -1262,7 +1525,7 @@ async function visibleCount(locator: Locator) {
 }
 
 async function missingControl(
-  action: "click" | "fill" | "see" | "remember",
+  action: "click" | "fill" | "see" | "remember" | "upload",
   target: string,
   page: Page,
 ) {
@@ -1302,7 +1565,7 @@ async function missingControl(
         }
       } else {
         const nodes = document.querySelectorAll<HTMLElement>(
-          "a, button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], [data-label], .nav-link, .primary-action, .page-actions button",
+          "a, button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], [data-label], .nav-link, .primary-action, .page-actions button, td, [role='cell'], [role='gridcell']",
         );
         for (const el of nodes) {
           const rect = el.getBoundingClientRect();
@@ -1337,13 +1600,15 @@ async function missingControl(
   const loginField = /email|password|username|user|id number/i.test(target);
   const hint =
     action === "click"
-      ? `No control named “${target}” on this page. Use the exact label, or goto /${target.replace(/\s+/g, "-").toLowerCase()}.`
+      ? `No control or table row named “${target}” on this page. Quote the name if it has a comma or period (click "Chevalier School, Inc."), or goto its URL.`
       : onLogin && !loginField
         ? `Still on the login page. Finish sign-in (add pause if there is OTP), then goto the settings page before ${action} ${target}.`
         : action === "see"
-          ? `No field named “${target}”, and no control currently set to that value. If it is a dropdown choice, write see <field> is ${quoteIfNeeded(target)}.`
+          ? `No field or visible text matching “${target}”. Quote the sentence if it has spaces (see "1 invoice overdue under 30 days"), or see <label> is <value> for a stat or table cell.`
           : action === "remember"
             ? `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (remember "Field Name" as name), or remember url / remember title.`
+            : action === "upload"
+              ? `No file field named “${target}” on this page. Use the field label (upload Attachment C:\\docs\\invoice.pdf). Hidden file inputs are fine; do not click Browse.`
             : `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (fill "Field Name" value). If the field sits on another form tab, click that tab first.`;
   return [`Could not ${action} “${target}”.`, `On: ${url}`, title ? `Title: ${title}` : "", seen, hint]
     .filter(Boolean)

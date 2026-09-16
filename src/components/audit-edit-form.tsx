@@ -3,9 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { readAiSettings } from "@/lib/ai/config";
+import { displayTarget, isAppTarget } from "@/lib/audit/app-target";
 import type { Audit } from "@/lib/audit/types";
 import { backend } from "@/lib/backend";
+import { parseInspectTarget } from "@/lib/urls";
 import { useToast } from "@/components/shell/toast";
+import { AutosizeTextarea } from "./autosize-textarea";
 import { DraftProgress, ScriptSkeleton, useDraftPhases } from "./draft-progress";
 import { StepLegend } from "./step-legend";
 
@@ -14,6 +17,7 @@ fill Email you@company.com
 fill Password hunter2
 click Sign in
 pause
+upload Attachment C:\\docs\\invoice.pdf
 go to Enrollees`;
 
 export function AuditEditForm({
@@ -26,7 +30,9 @@ export function AuditEditForm({
   const router = useRouter();
   const toast = useToast();
   const [name, setName] = useState(audit.label);
-  const [url, setUrl] = useState(audit.targetUrl);
+  const [description, setDescription] = useState(audit.description ?? "");
+  const [url, setUrl] = useState(displayTarget(audit.targetUrl));
+  const desktop = isAppTarget(audit.targetUrl);
   const [goal, setGoal] = useState("");
   const [script, setScript] = useState(audit.script ?? "");
   // A separate window is a per-run choice, not carried over: runs recorded
@@ -36,7 +42,7 @@ export function AuditEditForm({
   const [error, setError] = useState<string | null>(null);
   const drafting = useDraftPhases();
   const [baseline, setBaseline] = useState(() =>
-    formKey(audit.label, audit.targetUrl, "", audit.script ?? "", false),
+    formKey(audit.label, audit.description ?? "", displayTarget(audit.targetUrl), "", audit.script ?? "", false),
   );
 
   useEffect(() => {
@@ -46,25 +52,26 @@ export function AuditEditForm({
       .then((raw) => {
         if (cancelled) return;
         setScript(raw);
-        setBaseline(formKey(audit.label, audit.targetUrl, "", raw, false));
+        setBaseline(formKey(audit.label, audit.description ?? "", displayTarget(audit.targetUrl), "", raw, false));
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [audit.id, audit.label, audit.targetUrl]);
+  }, [audit.id, audit.label, audit.description, audit.targetUrl]);
 
-  const dirty = formKey(name, url, goal, script, headed) !== baseline;
+  const dirty = formKey(name, description, url, goal, script, headed) !== baseline;
 
   async function persist() {
     const next = await backend().updateAudit(audit.id, {
       label: name,
-      targetUrl: url,
+      description,
+      targetUrl: parseInspectTarget(url),
       script,
       headed,
     });
     window.dispatchEvent(new Event("probe-records"));
-    setBaseline(formKey(name, url, goal, script, headed));
+    setBaseline(formKey(name, description, url, goal, script, headed));
     onSaved(next);
     return next;
   }
@@ -88,9 +95,10 @@ export function AuditEditForm({
     try {
       await persist();
       const next = await backend().startAudit({
-        source: "url",
-        url,
+        source: desktop || isAppTarget(url) ? "app" : "url",
+        url: parseInspectTarget(url),
         label: name.trim() || undefined,
+        description: description.trim() || undefined,
         maxPages: audit.maxPages,
         interact: audit.interact,
         script,
@@ -133,18 +141,22 @@ export function AuditEditForm({
       <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-40 flex-1">
           <span className="mb-1 block text-[12px] text-muted-foreground">Name</span>
-          <input
+          <AutosizeTextarea
+            minRows={1}
+            maxRows={6}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className="probe-input"
             disabled={busy !== null}
+            className="probe-input h-auto min-h-7 py-1 leading-4"
           />
         </label>
         <label className="min-w-56 flex-[2]">
-          <span className="mb-1 block text-[12px] text-muted-foreground">URL</span>
+          <span className="mb-1 block text-[12px] text-muted-foreground">
+            {desktop ? "App" : "URL"}
+          </span>
           <input
-            type="url"
-            inputMode="url"
+            type={desktop ? "text" : "url"}
+            inputMode={desktop ? "text" : "url"}
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             className="probe-input"
@@ -152,6 +164,18 @@ export function AuditEditForm({
           />
         </label>
       </div>
+      <label className="mt-2 block">
+        <span className="mb-1 block text-[12px] text-muted-foreground">Note</span>
+        <input
+          maxLength={200}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          placeholder="What this test covers — shown in the sidebar"
+          disabled={busy !== null}
+          className="probe-input"
+        />
+      </label>
+      {desktop ? null : (
       <label className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
         <input
           type="checkbox"
@@ -162,6 +186,7 @@ export function AuditEditForm({
         />
         Also open a separate Chromium window (the run shows live in Probe either way)
       </label>
+      )}
       <div className="mt-2 flex gap-2">
         <textarea
           rows={2}
@@ -189,13 +214,13 @@ export function AuditEditForm({
       {busy === "draft" ? (
         <ScriptSkeleton className="mt-1 min-h-36" />
       ) : (
-        <textarea
-          rows={8}
+        <AutosizeTextarea
+          minRows={6}
           value={script}
           onChange={(event) => setScript(event.target.value)}
           placeholder={SCRIPT_HINT}
           disabled={busy !== null}
-          className="mt-1 min-h-36 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
+          className="mt-1 w-full rounded-[3px] border border-input bg-[var(--field)] px-2 py-1.5 font-mono text-[12px] leading-5 text-foreground outline-none focus-visible:border-[var(--seal)] focus-visible:ring-1 focus-visible:ring-[var(--seal)]/25"
         />
       )}
       <StepLegend className="mt-2" />
@@ -230,6 +255,7 @@ export function AuditEditForm({
 
 function formKey(
   name: string,
+  description: string,
   url: string,
   goal: string,
   script: string,
@@ -237,6 +263,7 @@ function formKey(
 ) {
   return JSON.stringify({
     name: name.trim(),
+    description: description.trim(),
     url,
     goal,
     script,

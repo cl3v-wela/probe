@@ -90,9 +90,9 @@ export function DataSettings() {
       </h2>
       <p className="mt-1 max-w-prose text-[12px] text-muted-foreground">
         Back up writes one .zip with every inspection, its screenshots and
-        favorites, and every playbook. Restore that file on another device to
-        pick up where you left off. Clear data empties this device. Your
-        license and settings stay and are not included.
+        favorites, every playbook, and your folders. Restore that file on
+        another device to pick up where you left off. Clear data empties this
+        device. Your license and settings stay and are not included.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className="probe-btn" disabled={busy !== null} onClick={onBackup}>
@@ -117,7 +117,7 @@ export function DataSettings() {
       </div>
       <ConfirmDialog
         title="Restore from a backup?"
-        body="Everything currently in Probe on this device — inspections, screenshots, favorites, and playbooks — is replaced by the backup’s contents. Back up first if you want to keep it."
+        body="Everything currently in Probe on this device — inspections, screenshots, favorites, playbooks, and folders — is replaced by the backup’s contents. Back up first if you want to keep it."
         confirmLabel={busy === "restore" ? "Restoring…" : "Restore"}
         open={askRestore}
         busy={busy === "restore"}
@@ -126,7 +126,7 @@ export function DataSettings() {
       />
       <ConfirmDialog
         title="Clear all data?"
-        body="This deletes every inspection, screenshot, favorite, and playbook on this device. It cannot be undone. Back up first if you want to keep it. Your license and settings stay."
+        body="This deletes every inspection, screenshot, favorite, playbook, and folder on this device. It cannot be undone. Back up first if you want to keep it. Your license and settings stay."
         confirmLabel={busy === "clear" ? "Clearing…" : "Clear data"}
         open={askClear}
         busy={busy === "clear"}

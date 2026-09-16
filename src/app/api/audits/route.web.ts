@@ -1,17 +1,18 @@
 import { createAudit, createDraft, listAudits } from "@/lib/audit/store";
 import { runAudit } from "@/lib/audit/engine";
 import { isFormPost, redirectTo } from "@/lib/http";
-import { demoTargetFromRequest, parseHttpUrl } from "@/lib/urls";
+import { demoTargetFromRequest, parseInspectTarget } from "@/lib/urls";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type AuditBody = {
   url?: string;
-  source?: "demo" | "url";
+  source?: "demo" | "url" | "app";
   maxPages?: number;
   interact?: boolean;
   label?: string;
+  description?: string;
   script?: string;
   headed?: boolean;
   draft?: boolean;
@@ -21,11 +22,17 @@ async function readBody(req: Request): Promise<AuditBody> {
   if (isFormPost(req)) {
     const form = await req.formData();
     return {
-      source: form.get("source") === "demo" ? "demo" : "url",
+      source:
+        form.get("source") === "demo"
+          ? "demo"
+          : form.get("source") === "app"
+            ? "app"
+            : "url",
       url: String(form.get("url") || ""),
       maxPages: Number(form.get("maxPages") || 4),
       interact: form.get("interact") !== "0",
       label: String(form.get("label") || "") || undefined,
+      description: String(form.get("description") || "") || undefined,
       script: String(form.get("script") || "") || undefined,
       headed: form.get("headed") === "1" || form.get("headed") === "on",
       draft: form.get("draft") === "1",
@@ -42,6 +49,7 @@ export async function GET() {
       createdAt: audit.createdAt,
       targetUrl: audit.targetUrl,
       label: audit.label,
+      description: audit.description,
       favorite: Boolean(audit.favorite),
       status: audit.status,
       score: audit.score,
@@ -68,11 +76,13 @@ export async function POST(req: Request) {
       targetUrl = demoTargetFromRequest(req);
       label = label || "Harbor (demo product)";
     } else {
+      const missing =
+        body.source === "app" ? "Choose an app to inspect." : "Paste a URL to inspect.";
       if (!body.url?.trim()) {
-        if (form) return redirectTo(req, "/", "Paste a URL to inspect.");
-        return Response.json({ error: "Paste a URL to inspect." }, { status: 400 });
+        if (form) return redirectTo(req, "/", missing);
+        return Response.json({ error: missing }, { status: 400 });
       }
-      targetUrl = parseHttpUrl(body.url.trim()).href;
+      targetUrl = parseInspectTarget(body.url.trim());
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Invalid URL";
@@ -85,6 +95,7 @@ export async function POST(req: Request) {
     audit = await createAudit({
       targetUrl,
       label,
+      description: body.description,
       maxPages: body.maxPages,
       interact: body.interact,
       script: body.script,

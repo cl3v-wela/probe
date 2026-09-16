@@ -2,6 +2,8 @@ export type ScriptStep =
   | { kind: "goto"; target: string }
   | { kind: "click"; target: string }
   | { kind: "fill"; target: string; value: string }
+  /** Sets a local file on an upload field; never opens the OS file dialog. */
+  | { kind: "upload"; target: string; path: string }
   | { kind: "wait"; ms?: number; text?: string }
   /** `exact` demands the whole value match; `is` alone accepts a contained match. */
   | { kind: "see"; target: string; value?: string; exact?: boolean }
@@ -26,6 +28,8 @@ export function stepTexts(step: ScriptStep): string[] {
       return [step.target];
     case "fill":
       return [step.target, step.value];
+    case "upload":
+      return [step.target, step.path];
     case "see":
       return step.value === undefined ? [step.target] : [step.target, step.value];
     case "wait":
@@ -167,13 +171,15 @@ export function parseScript(source: string): ScriptStep[] {
     if (
       verb !== "click" &&
       verb !== "fill" &&
+      verb !== "upload" &&
+      verb !== "attach" &&
       verb !== "wait" &&
       verb !== "see" &&
       verb !== "press" &&
       verb !== "remember"
     ) {
       throw new Error(
-        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, see, remember, press, wait, or pause.`,
+        `${where}: unknown step “${verb}”. Use goto, go to, click, fill, upload, see, remember, press, wait, or pause.`,
       );
     }
     if (!rest) {
@@ -204,6 +210,16 @@ export function parseScript(source: string): ScriptStep[] {
       } else {
         push({ kind: "wait", text: takeLabel(rest) }, where);
       }
+      continue;
+    }
+    if (verb === "upload" || verb === "attach") {
+      const file = takeFieldAndValue(rest);
+      if (!file) {
+        throw new Error(
+          `${where}: upload needs a field and a file path, like upload Attachment C:\\docs\\invoice.pdf.`,
+        );
+      }
+      push({ kind: "upload", target: file.target, path: file.value }, where);
       continue;
     }
     const field = takeFieldAndValue(rest);
@@ -277,6 +293,9 @@ export function describeStep(step: ScriptStep) {
       ? `fill ${step.target} [redacted]`
       : `fill ${step.target}`;
   }
+  if (step.kind === "upload") {
+    return `upload ${step.target} ${fileNameOf(step.path)}`;
+  }
   if (step.kind === "see") {
     if (step.value === undefined) return `see ${step.target}`;
     const word = step.exact ? "equals" : "is";
@@ -309,9 +328,12 @@ export function expectedFor(step: ScriptStep) {
   if (step.kind === "fill") {
     return `“${step.target}” accepts the value.`;
   }
+  if (step.kind === "upload") {
+    return `“${step.target}” accepts the file ${fileNameOf(step.path)}.`;
+  }
   if (step.kind === "see") {
     if (step.value === undefined) {
-      return `The form shows “${step.target}” as a field or a value.`;
+      return `The page shows “${step.target}”.`;
     }
     if (isSecretField(step.target)) return `“${step.target}” holds the expected value.`;
     return step.exact
@@ -331,6 +353,22 @@ export function expectedFor(step: ScriptStep) {
  * `{name}` after `is` is also exact, since both sides are then real data.
  */
 function parseSee(rest: string, where: string): Extract<ScriptStep, { kind: "see" }> {
+  // A quoted sentence is page text, not `see <field> is <value>`.
+  if (rest.startsWith('"')) {
+    const { token, rest: after } = takeToken(rest);
+    if (!token) throw new Error(`${where}: see needs a field.`);
+    if (!after) return { kind: "see", target: token };
+    const comparedQuoted = after.match(/^(==|=|is|equals)\s+([\s\S]+)$/i);
+    if (comparedQuoted) {
+      const value = unquote(comparedQuoted[2]);
+      const word = comparedQuoted[1].toLowerCase();
+      const exact = word === "==" || word === "equals" || /^\{[A-Za-z_][\w-]*\}$/.test(value);
+      return exact
+        ? { kind: "see", target: token, value, exact }
+        : { kind: "see", target: token, value };
+    }
+    return { kind: "see", target: token, value: unquote(after) };
+  }
   const compared = rest.match(/^([\s\S]+?)\s+(==|=|is|equals)\s+([\s\S]+)$/i);
   if (compared) {
     const target = takeLabel(compared[1]);
@@ -341,13 +379,6 @@ function parseSee(rest: string, where: string): Extract<ScriptStep, { kind: "see
     const word = compared[2].toLowerCase();
     const exact = word === "==" || word === "equals" || /^\{[A-Za-z_][\w-]*\}$/.test(value);
     return exact ? { kind: "see", target, value, exact } : { kind: "see", target, value };
-  }
-  if (rest.startsWith('"')) {
-    const { token, rest: after } = takeToken(rest);
-    if (!token) throw new Error(`${where}: see needs a field.`);
-    return after
-      ? { kind: "see", target: token, value: unquote(after) }
-      : { kind: "see", target: token };
   }
   return { kind: "see", target: takeLabel(rest) };
 }
@@ -405,6 +436,11 @@ export function takeToken(input: string): { token: string; rest: string } {
   const space = trimmed.search(/\s/);
   if (space === -1) return { token: trimmed, rest: "" };
   return { token: trimmed.slice(0, space), rest: trimmed.slice(space).trim() };
+}
+
+function fileNameOf(filePath: string) {
+  const parts = filePath.replace(/\\/g, "/").split("/");
+  return parts[parts.length - 1] || filePath;
 }
 
 export function quoteIfNeeded(value: string) {

@@ -5,18 +5,22 @@ import { useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
-import { backend, type PlanSummary } from "@/lib/backend";
+import { backend, type FolderLibrary, type PlanSummary } from "@/lib/backend";
+import { folderName } from "@/lib/folders/types";
 
 export function RecentPlans() {
   const [plans, setPlans] = useState<PlanSummary[] | null>(null);
+  const [library, setLibrary] = useState<FolderLibrary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    backend()
-      .listPlans()
-      .then((list) => {
-        if (!cancelled) setPlans(list);
+    Promise.all([backend().listPlans(), backend().listFolders()])
+      .then(([list, folders]) => {
+        if (!cancelled) {
+          setPlans(list);
+          setLibrary(folders);
+        }
       })
       .catch((caught) => {
         if (!cancelled) {
@@ -37,7 +41,7 @@ export function RecentPlans() {
   }
 
   if (plans === null) {
-    return <SkeletonTable rows={4} columns={4} />;
+    return <SkeletonTable rows={4} columns={6} />;
   }
 
   if (plans.length === 0) {
@@ -48,10 +52,16 @@ export function RecentPlans() {
     );
   }
 
-  return <PlanTable plans={plans} />;
+  return <PlanTable plans={plans} library={library} />;
 }
 
-function PlanTable({ plans }: { plans: PlanSummary[] }) {
+function PlanTable({
+  plans,
+  library,
+}: {
+  plans: PlanSummary[];
+  library: FolderLibrary | null;
+}) {
   const router = useRouter();
 
   return (
@@ -59,6 +69,7 @@ function PlanTable({ plans }: { plans: PlanSummary[] }) {
       <thead>
         <tr>
           <th>App</th>
+          <th>Folder</th>
           <th>Platform</th>
           <th>Kind</th>
           <th>Cases</th>
@@ -73,6 +84,11 @@ function PlanTable({ plans }: { plans: PlanSummary[] }) {
             onClick={() => router.push(`/plans/view?id=${plan.id}`)}
           >
             <td className="font-medium">{plan.appName}</td>
+            <td className="text-muted-foreground">
+              {library
+                ? folderName(library, library.assignments.plans[plan.id]) ?? "—"
+                : "—"}
+            </td>
             <td className="text-muted-foreground">{plan.platform}</td>
             <td className="text-muted-foreground">{plan.kind}</td>
             <td>{plan.caseCount}</td>

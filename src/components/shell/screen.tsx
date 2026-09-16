@@ -22,13 +22,13 @@ export function Screen({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="probe-chrome flex h-9 shrink-0 items-center justify-between gap-4 border-b border-[var(--rule)] bg-[var(--paper)] px-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="min-w-0 text-[13px] font-semibold tracking-tight">
+      <div className="probe-chrome flex min-h-9 shrink-0 items-start justify-between gap-3 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+          <div className="min-w-0 text-[13px] leading-5 font-semibold tracking-tight break-words">
             {title}
           </div>
           {description ? (
-            <p className="truncate text-[12px] text-muted-foreground">
+            <p className="min-w-0 text-[12px] leading-4 text-muted-foreground">
               {description}
             </p>
           ) : null}

@@ -18,11 +18,14 @@ export async function POST(
     const audit = await createAudit({
       targetUrl: previous.targetUrl,
       label: previous.label,
+      description: previous.description,
       maxPages: previous.maxPages,
       interact: previous.interact,
       script: await scriptForRerun(id),
       // Not carried over: older scripted runs had the window forced on.
     });
+    const { copyAssignment } = await import("@/lib/folders/store");
+    await copyAssignment("audits", id, audit.id);
     void runAudit(audit.id);
     return Response.json(audit);
   } catch (error) {

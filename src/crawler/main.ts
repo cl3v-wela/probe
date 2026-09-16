@@ -9,11 +9,13 @@
 import { draftInspectionSteps } from "@/lib/ai/draft";
 import { runAudit } from "@/lib/audit/engine";
 import { createAudit } from "@/lib/audit/store";
-import { parseHttpUrl } from "@/lib/urls";
+import { parseInspectTarget } from "@/lib/urls";
 
 type Args = {
   url?: string;
+  app?: string;
   label?: string;
+  description?: string;
   maxPages?: number;
   interact?: boolean;
   script?: string;
@@ -34,8 +36,16 @@ function parseArgs(argv: string[]): Args {
         args.url = value;
         index += 1;
         break;
+      case "--app":
+        args.app = value;
+        index += 1;
+        break;
       case "--label":
         args.label = value;
+        index += 1;
+        break;
+      case "--description":
+        args.description = value;
         index += 1;
         break;
       case "--max-pages":
@@ -104,14 +114,15 @@ async function main() {
     return;
   }
 
-  if (!args.url?.trim()) {
-    emit({ error: "Paste a URL to inspect." });
+  const rawTarget = args.app?.trim() || args.url?.trim();
+  if (!rawTarget) {
+    emit({ error: "Paste a URL or choose an app to inspect." });
     process.exit(1);
   }
 
   let targetUrl: string;
   try {
-    targetUrl = parseHttpUrl(args.url.trim()).href;
+    targetUrl = parseInspectTarget(rawTarget);
   } catch (error) {
     emit({ error: error instanceof Error ? error.message : "Invalid URL" });
     process.exit(1);
@@ -122,6 +133,7 @@ async function main() {
     audit = await createAudit({
       targetUrl,
       label: args.label,
+      description: args.description,
       maxPages: Number.isFinite(args.maxPages) ? args.maxPages : undefined,
       interact: args.interact,
       script: args.script,

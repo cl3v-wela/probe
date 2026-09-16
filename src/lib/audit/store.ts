@@ -10,6 +10,8 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import type { Audit, CreateAuditInput, UpdateAuditInput } from "./types";
+import { cleanDescription } from "./types";
+import { appLabel, tryParseAppTarget } from "./app-target";
 import { dataRoot } from "../data-dir";
 import { parseScript, redactScript } from "./script-lang";
 
@@ -40,6 +42,7 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
     updatedAt: now,
     targetUrl: input.targetUrl,
     label: input.label?.trim() || hostnameOf(input.targetUrl),
+    description: cleanDescription(input.description),
     status: "queued",
     progress: "Queued",
     maxPages: clamp(input.maxPages ?? 4, 1, 8),
@@ -218,6 +221,8 @@ export async function deleteAudit(id: string): Promise<void> {
     throw new Error("Stop the inspection before deleting it.");
   }
   await rm(auditDir(id), { recursive: true, force: true });
+  const { unassignItem } = await import("@/lib/folders/store");
+  await unassignItem("audits", id);
 }
 
 function isSafeId(id: string) {
@@ -269,6 +274,9 @@ export async function updateAudit(
   if (!targetUrl) throw new Error("Enter a URL.");
   const raw = input.script;
   audit.label = label;
+  const description = cleanDescription(input.description);
+  if (description) audit.description = description;
+  else delete audit.description;
   audit.targetUrl = targetUrl;
   audit.headed = input.headed;
   audit.script = raw.trim() ? redactScript(raw) : undefined;
@@ -386,6 +394,8 @@ export async function loadAuditImageUris(audit: Audit) {
 }
 
 function hostnameOf(url: string) {
+  const app = tryParseAppTarget(url);
+  if (app) return appLabel(app.executable);
   try {
     return new URL(url).hostname || url;
   } catch {

@@ -14,6 +14,8 @@ export async function deletePlan(id: string): Promise<void> {
   const plan = await getPlan(id);
   if (!plan) throw new Error("Playbook not found");
   await unlink(planFile(id));
+  const { unassignItem } = await import("@/lib/folders/store");
+  await unassignItem("plans", id);
 }
 
 export async function renamePlan(id: string, appName: string): Promise<DesktopPlan> {
