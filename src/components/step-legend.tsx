@@ -13,25 +13,28 @@ const COMMANDS: { form: string; meaning: string }[] = [
   { form: "pause", meaning: "Hand over to you for sign-in / OTP; press Continue when done." },
 ];
 
-/** Compact reference shown under the Steps box. */
+/** Compact reference shown under the Steps box. Collapsed by default. */
 export function StepLegend({ className }: { className?: string }) {
   return (
-    <details open className={cn("group text-[12px] text-muted-foreground", className)}>
-      <summary className="cursor-default list-none select-none [&::-webkit-details-marker]:hidden">
-        <span className="underline-offset-2 group-open:hidden hover:underline">Show step reference</span>
-        <span className="hidden underline-offset-2 group-open:inline hover:underline">Hide step reference</span>
+    <details className={cn("group rounded-[3px] border border-[var(--rule)] bg-muted/30 px-3 py-2", className)}>
+      <summary className="cursor-pointer list-none select-none text-[12px] font-medium text-foreground [&::-webkit-details-marker]:hidden">
+        <span className="underline-offset-2 group-open:hidden">Show step reference</span>
+        <span className="hidden underline-offset-2 group-open:inline">Hide step reference</span>
       </summary>
-      <dl className="mt-1.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-[var(--rule)] pl-2.5">
+      <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-[max-content_minmax(0,1fr)]">
         {COMMANDS.map((command) => (
           <div key={command.form} className="contents">
             <dt className="font-mono text-[11.5px] text-foreground">{command.form}</dt>
-            <dd className="leading-4">{command.meaning}</dd>
+            <dd className="text-[12px] leading-5 text-muted-foreground">{command.meaning}</dd>
           </div>
         ))}
       </dl>
-      <p className="mt-1.5 leading-4">
-        Quote names with spaces: <span className="font-mono">fill &quot;Send by&quot; &quot;Selected Students&quot;</span>.
-        Lines starting with # are ignored.
+      <p className="mt-3 text-[12px] leading-5 text-muted-foreground">
+        Quote names with spaces:{" "}
+        <span className="font-mono text-foreground">
+          fill &quot;Send by&quot; &quot;Selected Students&quot;
+        </span>
+        . Lines starting with # are ignored.
       </p>
     </details>
   );

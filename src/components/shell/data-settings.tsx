@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-delete";
+import { ProbeSettingsSection } from "@/components/probe-form";
 import { IS_TAURI } from "@/lib/backend";
 import { backupToFile, clearLocalData, formatBytes, plural, restoreFromFile } from "@/lib/backup";
 
@@ -15,15 +16,10 @@ export function DataSettings() {
 
   if (!IS_TAURI) {
     return (
-      <div className="border-t border-[var(--rule)] px-3 py-3">
-        <h2 className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-          Data
-        </h2>
-        <p className="mt-1 text-[12px] text-muted-foreground">
-          Backup and restore are part of the desktop app. On the web this build
-          keeps its data on the server.
-        </p>
-      </div>
+      <ProbeSettingsSection
+        title="Data"
+        description="Backup and restore are part of the desktop app. On the web this build keeps its data on the server."
+      />
     );
   }
 
@@ -84,17 +80,11 @@ export function DataSettings() {
   }
 
   return (
-    <div className="border-t border-[var(--rule)] px-3 py-3">
-      <h2 className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        Data
-      </h2>
-      <p className="mt-1 max-w-prose text-[12px] text-muted-foreground">
-        Back up writes one .zip with every inspection, its screenshots and
-        favorites, every playbook, and your folders. Restore that file on
-        another device to pick up where you left off. Clear data empties this
-        device. Your license and settings stay and are not included.
-      </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+    <ProbeSettingsSection
+      title="Data"
+      description="Back up writes one .zip with every inspection, its screenshots and favorites, every playbook, and your folders. Restore that file on another device to pick up where you left off. Clear data empties this device. Your license and settings stay and are not included."
+    >
+      <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="probe-btn" disabled={busy !== null} onClick={onBackup}>
           {busy === "backup" ? "Backing up…" : "Back up…"}
         </button>
@@ -135,11 +125,11 @@ export function DataSettings() {
       />
       {note ? (
         <p
-          className={`mt-2 text-[12px] break-all ${note.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+          className={`text-[12px] break-all ${note.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
         >
           {note.text}
         </p>
       ) : null}
-    </div>
+    </ProbeSettingsSection>
   );
 }

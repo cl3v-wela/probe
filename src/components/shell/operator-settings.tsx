@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ProbeField, ProbeSettingsSection } from "@/components/probe-form";
 import { readOperatorName, writeOperatorName } from "@/lib/operator";
 
 export function OperatorSettings() {
@@ -13,15 +14,11 @@ export function OperatorSettings() {
   }, []);
 
   return (
-    <div className="border-t border-[var(--rule)] px-3 py-3">
-      <h2 className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        Report
-      </h2>
-      <p className="mt-1 text-[12px] text-muted-foreground">
-        This name is written as Prepared by and Executed by on exports.
-      </p>
-      <label htmlFor="operator-name" className="mt-3 grid gap-1">
-        <span className="text-[12px] text-muted-foreground">Current user</span>
+    <ProbeSettingsSection
+      title="Report"
+      description="This name is written as Prepared by and Executed by on exports."
+    >
+      <ProbeField label="Current user" htmlFor="operator-name">
         <input
           id="operator-name"
           type="text"
@@ -34,9 +31,9 @@ export function OperatorSettings() {
             setName(next);
             writeOperatorName(next);
           }}
-          className="probe-input"
+          className="probe-input sm:max-w-md"
         />
-      </label>
-    </div>
+      </ProbeField>
+    </ProbeSettingsSection>
   );
 }

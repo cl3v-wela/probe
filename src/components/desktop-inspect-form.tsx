@@ -5,6 +5,12 @@ import { useState, type FormEvent } from "react";
 import { encodeAppTarget } from "@/lib/audit/app-target";
 import { IS_TAURI, backend } from "@/lib/backend";
 import { AutosizeTextarea } from "./autosize-textarea";
+import {
+  ProbeField,
+  ProbeFieldGrid,
+  ProbeFormPanel,
+  ProbeFormSection,
+} from "./probe-form";
 import { StepLegend } from "./step-legend";
 
 const SCRIPT_HINT = `click Sign in
@@ -65,86 +71,92 @@ export function DesktopInspectForm() {
   }
 
   return (
-    <form
-      onSubmit={inspect}
-      className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-2"
+    <ProbeFormPanel
+      title="Inspect an app"
+      description="Drive Electron apps and Chromium / WebView2 / Tauri windows with the same script language as a web inspection. Native Win32 without a webview is not supported yet."
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="app-path" className="text-[12px] text-muted-foreground">
-          App
-        </label>
-        <input
-          id="app-path"
-          name="path"
-          required
-          value={path}
-          onChange={(event) => setPath(event.target.value)}
-          placeholder={
-            IS_TAURI ? "C:\\Program Files\\App\\App.exe" : "Path to the .exe or .app"
+      <form onSubmit={inspect}>
+        <ProbeFormSection
+          title="App"
+          hint="Probe launches the executable and attaches to its UI."
+          actions={
+            <button type="submit" className="probe-btn-primary px-4" disabled={busy}>
+              {busy ? "Starting…" : "Inspect app"}
+            </button>
           }
-          className="probe-input min-w-48 flex-1"
-        />
-        {IS_TAURI ? (
-          <button type="button" className="probe-btn" onClick={() => void browse()}>
-            Browse…
-          </button>
+        >
+          <ProbeField label="Executable" htmlFor="app-path">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="app-path"
+                name="path"
+                required
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                placeholder={
+                  IS_TAURI ? "C:\\Program Files\\App\\App.exe" : "Path to the .exe or .app"
+                }
+                className="probe-input probe-input-mono min-w-0 flex-1"
+              />
+              {IS_TAURI ? (
+                <button type="button" className="probe-btn shrink-0" onClick={() => void browse()}>
+                  Browse…
+                </button>
+              ) : null}
+            </div>
+          </ProbeField>
+          <ProbeFieldGrid>
+            <ProbeField label="Name" htmlFor="app-name">
+              <input
+                id="app-name"
+                placeholder="Ledger desktop"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="probe-input"
+              />
+            </ProbeField>
+            <ProbeField label="Launch args" htmlFor="app-args" hint="Optional.">
+              <input
+                id="app-args"
+                value={args}
+                onChange={(event) => setArgs(event.target.value)}
+                placeholder="--profile staging"
+                className="probe-input probe-input-mono"
+              />
+            </ProbeField>
+          </ProbeFieldGrid>
+          <ProbeField label="Note" htmlFor="app-description" hint="Shown in the sidebar.">
+            <input
+              id="app-description"
+              maxLength={200}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="Smoke test after the 2.4 build"
+              className="probe-input"
+            />
+          </ProbeField>
+        </ProbeFormSection>
+
+        <ProbeFormSection
+          title="Script"
+          hint="Optional. The app is already open — start with click, fill, or see instead of goto."
+        >
+          <AutosizeTextarea
+            minRows={6}
+            value={script}
+            onChange={(event) => setScript(event.target.value)}
+            placeholder={SCRIPT_HINT}
+            className="probe-script-input w-full"
+          />
+          <StepLegend />
+        </ProbeFormSection>
+
+        {error ? (
+          <p className="text-[13px] text-destructive" role="alert">
+            {error}
+          </p>
         ) : null}
-        <input
-          aria-label="Name"
-          placeholder="Name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          className="probe-input w-36"
-        />
-        <button type="submit" className="probe-btn-primary" disabled={busy}>
-          {busy ? "Starting…" : "Inspect"}
-        </button>
-      </div>
-      <label className="mt-1.5 flex items-center gap-2">
-        <span className="shrink-0 text-[12px] text-muted-foreground">Note</span>
-        <input
-          maxLength={200}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          placeholder="What this test covers — shown in the sidebar"
-          className="probe-input flex-1"
-        />
-      </label>
-      <div className="mt-1.5 flex items-center gap-2">
-        <label htmlFor="app-args" className="shrink-0 text-[12px] text-muted-foreground">
-          Args
-        </label>
-        <input
-          id="app-args"
-          value={args}
-          onChange={(event) => setArgs(event.target.value)}
-          placeholder="optional launch arguments"
-          className="probe-input flex-1"
-        />
-      </div>
-      <label className="mt-1.5 block">
-        <span className="mb-1 block text-[12px] text-muted-foreground">
-          Steps — one per line.
-        </span>
-        <AutosizeTextarea
-          minRows={4}
-          value={script}
-          onChange={(event) => setScript(event.target.value)}
-          placeholder={SCRIPT_HINT}
-          className="probe-input h-auto min-h-20 w-full py-1.5 font-mono text-[12px] leading-5"
-        />
-      </label>
-      <p className="mt-1.5 text-[12px] text-muted-foreground">
-        Electron apps, and Chromium / WebView2 / Tauri windows. Same steps as a
-        web inspection; the app is already open, so start with click / fill /
-        see. Native Win32 without a webview is not supported yet.
-      </p>
-      <StepLegend />
-      {error ? (
-        <p className="mt-1.5 text-[12px] text-destructive" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </form>
+      </form>
+    </ProbeFormPanel>
   );
 }

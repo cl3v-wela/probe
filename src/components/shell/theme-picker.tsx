@@ -1,20 +1,15 @@
 "use client";
 
 import { THEMES, type ThemeId } from "@/lib/theme";
+import { ProbeSettingsSection } from "@/components/probe-form";
 import { useTheme } from "./theme-provider";
 
 export function ThemePicker() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <div className="px-3 py-3">
-      <h2 className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        Appearance
-      </h2>
-      <p className="mt-1 text-[12px] text-muted-foreground">
-        Applies to this window.
-      </p>
-      <div className="mt-3 overflow-hidden rounded-[3px] border border-[var(--rule)]">
+    <ProbeSettingsSection title="Appearance" description="Applies to this window." first>
+      <div className="overflow-hidden rounded-[3px] border border-[var(--rule)]">
         {THEMES.map((item) => (
           <ThemeRow
             key={item.id}
@@ -28,7 +23,7 @@ export function ThemePicker() {
           />
         ))}
       </div>
-    </div>
+    </ProbeSettingsSection>
   );
 }
 
@@ -50,7 +45,7 @@ function ThemeRow({
   onSelect: (id: ThemeId) => void;
 }) {
   return (
-    <label className="flex cursor-default items-center gap-3 border-b border-[var(--rule)] px-3 py-2 last:border-b-0 hover:bg-foreground/[0.03]">
+    <label className="flex cursor-default items-center gap-3 border-b border-[var(--rule)] px-3 py-2.5 last:border-b-0 hover:bg-foreground/[0.03]">
       <input
         type="radio"
         name="probe-theme"
@@ -69,7 +64,7 @@ function ThemeRow({
           <span className="text-[13px] font-medium">{name}</span>
           <span className="text-[11px] text-muted-foreground">{kind}</span>
         </span>
-        <span className="block text-[12px] text-muted-foreground">{blurb}</span>
+        <span className="block text-[12px] leading-5 text-muted-foreground">{blurb}</span>
       </span>
     </label>
   );

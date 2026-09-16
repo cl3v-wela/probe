@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-delete";
+import { ProbeSettingsSection } from "@/components/probe-form";
 import { IS_TAURI } from "@/lib/backend";
 import { formatDate } from "@/lib/format";
 import { LICENSE_CONFIGURED, maskKey } from "@/lib/license";
@@ -14,23 +15,20 @@ export function LicenseSettings() {
   const [note, setNote] = useState<string | null>(null);
 
   return (
-    <div className="border-t border-[var(--rule)] px-3 py-3">
-      <h2 className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        License
-      </h2>
+    <ProbeSettingsSection title="License">
       {!IS_TAURI ? (
-        <p className="mt-1 text-[12px] text-muted-foreground">
+        <p className="text-[12px] leading-5 text-muted-foreground">
           License keys apply to the desktop app. This build is not gated.
         </p>
       ) : !LICENSE_CONFIGURED ? (
-        <p className="mt-1 text-[12px] text-muted-foreground">
+        <p className="text-[12px] leading-5 text-muted-foreground">
           No license server is configured for this build, so it runs without a
           key. Release builds set NEXT_PUBLIC_SUPABASE_URL and
           NEXT_PUBLIC_SUPABASE_ANON_KEY.
         </p>
       ) : status.phase === "active" || status.phase === "locked" ? (
         <>
-          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px]">
+          <dl className="grid max-w-lg grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt className="text-muted-foreground">Key</dt>
             <dd className="font-mono">{maskKey(status.license.keyHint)}</dd>
             <dt className="text-muted-foreground">Device</dt>
@@ -46,7 +44,7 @@ export function LicenseSettings() {
             <dt className="text-muted-foreground">Expires</dt>
             <dd>{status.license.expiresAt ? formatDate(status.license.expiresAt) : "Never"}</dd>
           </dl>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className="probe-btn"
@@ -85,11 +83,11 @@ export function LicenseSettings() {
               if (failure) setNote(failure);
             }}
           />
-          {note ? <p className="mt-2 text-[12px] text-destructive">{note}</p> : null}
+          {note ? <p className="text-[12px] text-destructive">{note}</p> : null}
         </>
       ) : (
-        <p className="mt-1 text-[12px] text-muted-foreground">Not activated.</p>
+        <p className="text-[12px] leading-5 text-muted-foreground">Not activated.</p>
       )}
-    </div>
+    </ProbeSettingsSection>
   );
 }

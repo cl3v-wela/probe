@@ -21,7 +21,7 @@ export function Screen({
   bodyClassName?: string;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="probe-chrome flex min-h-9 shrink-0 items-start justify-between gap-3 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-1.5">
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
           <div className="min-w-0 text-[13px] leading-5 font-semibold tracking-tight break-words">
@@ -37,8 +37,13 @@ export function Screen({
           <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
         ) : null}
       </div>
-      {banner}
-      <div className={cn("probe-content min-h-0 flex-1 overflow-auto", bodyClassName)}>
+      <div
+        className={cn(
+          "probe-content probe-scroll min-h-0 min-w-0 flex-1 overflow-auto",
+          bodyClassName,
+        )}
+      >
+        {banner}
         {children}
       </div>
     </div>

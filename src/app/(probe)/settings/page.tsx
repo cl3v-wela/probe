@@ -7,12 +7,17 @@ import { Screen } from "@/components/shell/screen";
 
 export default function SettingsScreen() {
   return (
-    <Screen title="Settings">
-      <ThemePicker />
-      <OperatorSettings />
-      <AiSettings />
-      <DataSettings />
-      <LicenseSettings />
+    <Screen
+      title="Settings"
+      description="Appearance, exports, AI drafting, data, and license."
+    >
+      <div className="max-w-2xl">
+        <ThemePicker />
+        <OperatorSettings />
+        <AiSettings />
+        <DataSettings />
+        <LicenseSettings />
+      </div>
     </Screen>
   );
 }

@@ -4,12 +4,32 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { backend } from "@/lib/backend";
 import type { DesktopKind, DesktopPlatform } from "@/lib/plans/types";
+import {
+  ProbeField,
+  ProbeFieldGrid,
+  ProbeFormPanel,
+  ProbeFormSection,
+} from "./probe-form";
+import { Skeleton } from "./ui/skeleton";
 
 export function DesktopPlanForm() {
   return (
-    <Suspense fallback={<Form initialError={undefined} />}>
+    <Suspense fallback={<PlanFormSkeleton />}>
       <FormWithUrlError />
     </Suspense>
+  );
+}
+
+function PlanFormSkeleton() {
+  return (
+    <div className="probe-form-panel flex flex-col gap-3">
+      <Skeleton className="h-10 w-48" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Skeleton className="h-[4.5rem] w-full" />
+        <Skeleton className="h-[4.5rem] w-full" />
+      </div>
+      <Skeleton className="h-[4.5rem] w-full" />
+    </div>
   );
 }
 
@@ -46,79 +66,87 @@ function Form({ initialError }: { initialError?: string }) {
   }
 
   return (
-    <form
-      action="/api/plans"
-      method="post"
-      onSubmit={submit}
-      className="probe-chrome shrink-0 border-b border-[var(--rule)] bg-[var(--paper)] px-3 py-1.5"
+    <ProbeFormPanel
+      title="Draft a playbook"
+      description="For native apps Probe cannot drive — install, windowing, keyboard shortcuts, files, and crash recovery as a manual QA checklist."
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="app-name" className="text-[12px] text-muted-foreground">
-          Name
-        </label>
-        <input
-          id="app-name"
-          name="appName"
-          placeholder="Ledger"
-          required
-          value={appName}
-          onChange={(event) => setAppName(event.target.value)}
-          className="probe-input w-44"
-        />
-        <label htmlFor="platform" className="text-[12px] text-muted-foreground">
-          Platform
-        </label>
-        <select
-          id="platform"
-          name="platform"
-          value={platform}
-          onChange={(event) => setPlatform(event.target.value as DesktopPlatform)}
-          className="probe-input w-32"
+      <form action="/api/plans" method="post" onSubmit={submit}>
+        <ProbeFormSection
+          title="Product"
+          hint="Probe tailors the playbook to the platform and app type."
+          actions={
+            <button type="submit" disabled={busy} className="probe-btn-primary px-4">
+              {busy ? "Drafting…" : "Draft playbook"}
+            </button>
+          }
         >
-          <option value="macos">macOS</option>
-          <option value="windows">Windows</option>
-          <option value="linux">Linux</option>
-          <option value="electron">Electron</option>
-          <option value="tauri">Tauri</option>
-        </select>
-        <label htmlFor="kind" className="text-[12px] text-muted-foreground">
-          Kind
-        </label>
-        <select
-          id="kind"
-          name="kind"
-          value={kind}
-          onChange={(event) => setKind(event.target.value as DesktopKind)}
-          className="probe-input w-44"
-        >
-          <option value="productivity">Productivity</option>
-          <option value="developer">Developer tool</option>
-          <option value="media">Media</option>
-          <option value="utility">Utility / tray</option>
-          <option value="other">Other</option>
-        </select>
-        <button type="submit" disabled={busy} className="probe-btn-primary ml-auto">
-          {busy ? "Drafting…" : "Draft"}
-        </button>
-      </div>
-      <div className="mt-1.5 flex items-center gap-2">
-        <label htmlFor="features" className="shrink-0 text-[12px] text-muted-foreground">
-          Must not break
-        </label>
-        <input
-          id="features"
-          name="features"
-          placeholder="Offline editing, CSV export, auto-update"
-          value={features}
-          onChange={(event) => setFeatures(event.target.value)}
-          className="probe-input flex-1"
-        />
-      </div>
-      {error ? (
-        <p className="mt-1.5 text-[12px] text-destructive" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </form>
+          <ProbeFieldGrid>
+            <ProbeField label="App name" htmlFor="app-name">
+              <input
+                id="app-name"
+                name="appName"
+                placeholder="Ledger"
+                required
+                value={appName}
+                onChange={(event) => setAppName(event.target.value)}
+                className="probe-input"
+              />
+            </ProbeField>
+            <ProbeField label="Platform" htmlFor="platform">
+              <select
+                id="platform"
+                name="platform"
+                value={platform}
+                onChange={(event) => setPlatform(event.target.value as DesktopPlatform)}
+                className="probe-input"
+              >
+                <option value="macos">macOS</option>
+                <option value="windows">Windows</option>
+                <option value="linux">Linux</option>
+                <option value="electron">Electron</option>
+                <option value="tauri">Tauri</option>
+              </select>
+            </ProbeField>
+          </ProbeFieldGrid>
+          <ProbeFieldGrid cols={1}>
+            <ProbeField label="Kind" htmlFor="kind">
+              <select
+                id="kind"
+                name="kind"
+                value={kind}
+                onChange={(event) => setKind(event.target.value as DesktopKind)}
+                className="probe-input sm:max-w-xs"
+              >
+                <option value="productivity">Productivity</option>
+                <option value="developer">Developer tool</option>
+                <option value="media">Media</option>
+                <option value="utility">Utility / tray</option>
+                <option value="other">Other</option>
+              </select>
+            </ProbeField>
+          </ProbeFieldGrid>
+          <ProbeField
+            label="Must not break"
+            htmlFor="features"
+            hint="Comma-separated features the playbook should cover."
+          >
+            <input
+              id="features"
+              name="features"
+              placeholder="Offline editing, CSV export, auto-update"
+              value={features}
+              onChange={(event) => setFeatures(event.target.value)}
+              className="probe-input"
+            />
+          </ProbeField>
+        </ProbeFormSection>
+
+        {error ? (
+          <p className="text-[13px] text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </ProbeFormPanel>
   );
 }

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { EmptyPane } from "@/components/shell/screen";
+import { ProbeTableWrap } from "@/components/probe-table";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 import { backend, type FolderLibrary, type PlanSummary } from "@/lib/backend";
@@ -65,37 +66,49 @@ function PlanTable({
   const router = useRouter();
 
   return (
-    <table className="probe-table">
-      <thead>
-        <tr>
-          <th>App</th>
-          <th>Folder</th>
-          <th>Platform</th>
-          <th>Kind</th>
-          <th>Cases</th>
-          <th>When</th>
-        </tr>
-      </thead>
-      <tbody>
-        {plans.map((plan) => (
-          <tr
-            key={plan.id}
-            className="cursor-default"
-            onClick={() => router.push(`/plans/view?id=${plan.id}`)}
-          >
-            <td className="font-medium">{plan.appName}</td>
-            <td className="text-muted-foreground">
-              {library
-                ? folderName(library, library.assignments.plans[plan.id]) ?? "—"
-                : "—"}
-            </td>
-            <td className="text-muted-foreground">{plan.platform}</td>
-            <td className="text-muted-foreground">{plan.kind}</td>
-            <td>{plan.caseCount}</td>
-            <td className="text-muted-foreground">{formatDate(plan.createdAt)}</td>
+    <ProbeTableWrap>
+      <table className="probe-table">
+        <colgroup>
+          <col className="w-[28%]" />
+          <col className="w-[14%]" />
+          <col className="w-[14%]" />
+          <col className="w-[18%]" />
+          <col className="w-[10%]" />
+          <col className="w-[16%]" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>App</th>
+            <th>Folder</th>
+            <th>Platform</th>
+            <th>Kind</th>
+            <th>Cases</th>
+            <th>When</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {plans.map((plan) => (
+            <tr
+              key={plan.id}
+              className="cursor-default"
+              onClick={() => router.push(`/plans/view?id=${plan.id}`)}
+            >
+              <td className="truncate font-medium" title={plan.appName}>
+                {plan.appName}
+              </td>
+              <td className="truncate text-muted-foreground">
+                {library
+                  ? folderName(library, library.assignments.plans[plan.id]) ?? "—"
+                  : "—"}
+              </td>
+              <td className="truncate text-muted-foreground">{plan.platform}</td>
+              <td className="truncate text-muted-foreground">{plan.kind}</td>
+              <td>{plan.caseCount}</td>
+              <td className="truncate text-muted-foreground">{formatDate(plan.createdAt)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ProbeTableWrap>
   );
 }

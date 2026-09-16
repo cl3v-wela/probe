@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ProbeField } from "@/components/probe-form";
 import {
   Dialog,
   DialogContent,
@@ -114,14 +115,17 @@ export function NameDialog({
             void onConfirm(name);
           }}
         >
-          <input
-            autoFocus
-            className="probe-input"
-            value={name}
-            maxLength={80}
-            disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-          />
+          <ProbeField label="Name" htmlFor="name-dialog-input">
+            <input
+              id="name-dialog-input"
+              autoFocus
+              className="probe-input"
+              value={name}
+              maxLength={80}
+              disabled={busy}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </ProbeField>
         </form>
         <div className="flex justify-end gap-1.5 border-t border-[var(--rule)] px-3 py-2">
           <button

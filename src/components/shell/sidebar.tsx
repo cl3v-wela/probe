@@ -105,7 +105,7 @@ export function Sidebar() {
   const onSettings = pathname === "/settings";
 
   return (
-    <aside className="probe-chrome probe-sidebar flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <aside className="probe-chrome probe-sidebar relative z-10 flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       {IS_TAURI ? null : (
         <div className="flex h-9 items-center gap-2 border-b border-sidebar-border px-2.5">
           <ProbeMark className="size-4 rounded-[3px]" />
@@ -127,7 +127,7 @@ export function Sidebar() {
         </Link>
       </nav>
 
-      <div className="probe-sidebar-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1.5 pb-2">
+      <div className="probe-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1.5 pb-2">
         <Group
           title="Inspections"
           empty="None yet"

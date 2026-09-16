@@ -4,7 +4,11 @@ import { Screen } from "@/components/shell/screen";
 
 export default function DesktopPlanScreen() {
   return (
-    <Screen title="Desktop plan" banner={<DesktopPlanBanner />}>
+    <Screen
+      title="Desktop"
+      description="Inspect Electron and webview apps with a script, or draft a manual playbook for native binaries."
+      banner={<DesktopPlanBanner />}
+    >
       <RecentPlans />
     </Screen>
   );

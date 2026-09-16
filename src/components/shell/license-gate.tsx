@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { KEY_PLACEHOLDER, LICENSE_REQUIRED, maskKey, normalizeKey } from "@/lib/license";
 import { useLicense } from "@/lib/license/use-license";
 import { APP_NAME } from "@/lib/app";
+import { ProbeField } from "@/components/probe-form";
 import { ProbeMark } from "./probe-mark";
 
 /**
@@ -72,12 +73,11 @@ function ActivateForm({
       {notice ? (
         <p className="mt-2 border-l-2 border-amber-500 pl-2 text-[12px] text-amber-700">{notice}</p>
       ) : null}
-      <form onSubmit={submit} className="mt-4 grid gap-2">
-        <label htmlFor="license-key" className="grid gap-1">
-          <span className="text-[12px] text-muted-foreground">License key</span>
+      <form onSubmit={submit} className="mt-4 space-y-3">
+        <ProbeField label="License key" htmlFor="license-key">
           <input
             id="license-key"
-            className="probe-input font-mono uppercase"
+            className="probe-input probe-input-mono uppercase"
             placeholder={KEY_PLACEHOLDER}
             value={key}
             autoFocus
@@ -86,7 +86,7 @@ function ActivateForm({
             disabled={busy}
             onChange={(event) => setKey(event.target.value)}
           />
-        </label>
+        </ProbeField>
         {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
         <div className="flex items-center gap-2">
           <button type="submit" className="probe-btn-primary" disabled={!wellFormed || busy}>
