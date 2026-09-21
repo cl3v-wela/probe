@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { PlanSummary } from "../backend/types";
 import type { PageResult } from "../paging";
 import type { DesktopPlan } from "./types";
 import { dataRoot } from "../data-dir";
