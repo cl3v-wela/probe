@@ -64,9 +64,16 @@ export function renderAuditExport(
   images: Record<string, string> = {},
   scope: ExportScope = "full",
   by?: string,
+  imageUrl?: (filename: string) => string,
 ) {
+  const resolved =
+    imageUrl && format === "html"
+      ? Object.fromEntries(
+          screenshotFilenames(audit).map((name) => [name, imageUrl(name)]),
+        )
+      : images;
   return format === "html"
-    ? auditToHtml(audit, images, scope, by)
+    ? auditToHtml(audit, resolved, scope, by)
     : auditToMarkdown(audit, scope, by);
 }
 
@@ -76,15 +83,13 @@ export function auditToMarkdown(
   by?: string,
 ) {
   const report = buildReport(audit, by);
+  const heading = sectionHeadings(scope);
   const lines: string[] = [];
-  if (scope === "acceptance") {
-    return acceptanceMarkdown(report);
-  }
   lines.push(`# Software Test Report`);
   lines.push("");
   lines.push(`**${report.title}**`);
   lines.push("");
-  lines.push("## 1. Document control");
+  lines.push(`## ${heading.control}`);
   lines.push("");
   lines.push(`| Field | Value |`);
   lines.push(`| --- | --- |`);
@@ -92,7 +97,7 @@ export function auditToMarkdown(
     lines.push(`| ${row.label} | ${escapeTable(row.value)} |`);
   }
   lines.push("");
-  lines.push("## 2. Executive summary");
+  lines.push(`## ${heading.summary}`);
   lines.push("");
   lines.push(report.headline);
   lines.push("");
@@ -106,7 +111,7 @@ export function auditToMarkdown(
     lines.push(report.next);
   }
   lines.push("");
-  lines.push("## 3. Test environment");
+  lines.push(`## ${heading.env}`);
   lines.push("");
   for (const row of report.environment) {
     lines.push(`- **${row.label}:** ${row.value}`);
@@ -120,7 +125,7 @@ export function auditToMarkdown(
     lines.push("```");
   }
   lines.push("");
-  lines.push("## 4. Test execution results");
+  lines.push(`## ${heading.results}`);
   lines.push("");
   if (report.criteria.length === 0) {
     lines.push(report.unscripted);
@@ -140,36 +145,38 @@ export function auditToMarkdown(
     lines.push("_Viewport shot for each step is in the HTML and PDF exports._");
   }
   lines.push("");
-  lines.push("## 5. Defects");
-  lines.push("");
-  if (report.findings.length === 0) {
-    lines.push("No defects were recorded.");
-  } else {
-    lines.push(`| ID | Severity | Title | Category | Page |`);
-    lines.push(`| --- | --- | --- | --- | --- |`);
-    for (const finding of report.findings) {
-      lines.push(
-        `| ${finding.id} | ${finding.severity} | ${escapeTable(finding.title)} | ${finding.category} | ${escapeTable(finding.page)} |`,
-      );
-    }
+  if (heading.defects) {
+    lines.push(`## ${heading.defects}`);
     lines.push("");
-    for (const finding of report.findings) {
-      lines.push(`### ${finding.id} — ${finding.title}`);
+    if (report.findings.length === 0) {
+      lines.push("No defects were recorded.");
+    } else {
+      lines.push(`| ID | Severity | Title | Category | Page |`);
+      lines.push(`| --- | --- | --- | --- | --- |`);
+      for (const finding of report.findings) {
+        lines.push(
+          `| ${finding.id} | ${finding.severity} | ${escapeTable(finding.title)} | ${finding.category} | ${escapeTable(finding.page)} |`,
+        );
+      }
       lines.push("");
-      lines.push(`- **Severity:** ${finding.severity}`);
-      lines.push(`- **Category:** ${finding.category}`);
-      lines.push(`- **Page:** ${finding.page}`);
-      lines.push(`- **Description:** ${finding.description}`);
-      if (finding.selector) lines.push(`- **Locator:** \`${finding.selector}\``);
-      if (finding.evidence) lines.push(`- **Actual / evidence:** ${finding.evidence}`);
-      lines.push("- **Steps to reproduce:**");
-      for (const step of finding.reproduction) lines.push(`  1. ${step}`);
-      lines.push(`- **Suggested fix:** ${finding.fix}`);
-      if (finding.testCase) lines.push(`- **Regression check:** ${finding.testCase}`);
-      lines.push("");
+      for (const finding of report.findings) {
+        lines.push(`### ${finding.id} — ${finding.title}`);
+        lines.push("");
+        lines.push(`- **Severity:** ${finding.severity}`);
+        lines.push(`- **Category:** ${finding.category}`);
+        lines.push(`- **Page:** ${finding.page}`);
+        lines.push(`- **Description:** ${finding.description}`);
+        if (finding.selector) lines.push(`- **Locator:** \`${finding.selector}\``);
+        if (finding.evidence) lines.push(`- **Actual / evidence:** ${finding.evidence}`);
+        lines.push("- **Steps to reproduce:**");
+        for (const step of finding.reproduction) lines.push(`  1. ${step}`);
+        lines.push(`- **Suggested fix:** ${finding.fix}`);
+        if (finding.testCase) lines.push(`- **Regression check:** ${finding.testCase}`);
+        lines.push("");
+      }
     }
   }
-  lines.push("## 6. Coverage");
+  lines.push(`## ${heading.coverage}`);
   lines.push("");
   if (report.pages.length === 0) {
     lines.push("No pages were recorded.");
@@ -183,19 +190,21 @@ export function auditToMarkdown(
     }
   }
   lines.push("");
-  lines.push("## 7. Tests to retain");
-  lines.push("");
-  if (report.tests.length === 0) {
-    lines.push("No follow-up tests were generated.");
-  }
-  for (const test of report.tests) {
-    lines.push(`### ${test.area}: ${test.title}`);
+  if (heading.tests) {
+    lines.push(`## ${heading.tests}`);
     lines.push("");
-    for (const step of test.steps) lines.push(`1. ${step}`);
-    lines.push(`- **Expected:** ${test.expected}`);
-    lines.push("");
+    if (report.tests.length === 0) {
+      lines.push("No follow-up tests were generated.");
+    }
+    for (const test of report.tests) {
+      lines.push(`### ${test.area}: ${test.title}`);
+      lines.push("");
+      for (const step of test.steps) lines.push(`1. ${step}`);
+      lines.push(`- **Expected:** ${test.expected}`);
+      lines.push("");
+    }
   }
-  lines.push("## 8. Sign-off");
+  lines.push(`## ${heading.signoff}`);
   lines.push("");
   lines.push("| Role | Name | Date | Signature |");
   lines.push("| --- | --- | --- | --- |");
@@ -315,15 +324,24 @@ export function auditToHtml(
     ? `<h3>Script under test</h3><pre>${esc(report.script)}</pre>`
     : "";
 
-  if (scope === "acceptance") {
-    return acceptanceHtml(report, criteria, script, pages);
-  }
+  const heading = sectionHeadings(scope);
+  const defects =
+    heading.defects == null
+      ? ""
+      : `<h2>${esc(heading.defects)}</h2>
+  ${defectIndex}
+  ${defectDetails}`;
+  const retained =
+    heading.tests == null
+      ? ""
+      : `<h2>${esc(heading.tests)}</h2>
+  ${tests}`;
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Software Test Report — ${esc(report.title)}</title>
+  <title></title>
   <style>
     :root { color-scheme: light; }
     body { font: 12px/1.45 system-ui, sans-serif; color: #111; margin: 28px; }
@@ -334,7 +352,8 @@ export function auditToHtml(
     table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; }
     th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; vertical-align: top; }
     th { background: #f3f3f3; font-weight: 600; }
-    .banner { color: #555; margin-bottom: 16px; }
+    .banner { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: #555; margin-bottom: 16px; }
+    .banner-file { margin-left: auto; text-align: right; word-break: break-all; }
     .verdict { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
     .mono, code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
     pre { background: #f6f6f6; padding: 8px; overflow: auto; }
@@ -369,29 +388,26 @@ export function auditToHtml(
   </style>
 </head>
 <body>
-  <p class="banner">SOFTWARE TEST REPORT · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</p>
+  <p class="banner"><span>SOFTWARE TEST REPORT · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</span><span class="banner-file">${esc(auditFileStem(audit, scope))}</span></p>
   <h1>${esc(report.title)}</h1>
   <p class="verdict">${esc(report.recommendation)}</p>
-  <h2>1. Document control</h2>
+  <h2>${esc(heading.control)}</h2>
   <table>${control}</table>
-  <h2>2. Executive summary</h2>
+  <h2>${esc(heading.summary)}</h2>
   <p>${esc(report.headline)}</p>
   <p>${esc(report.inventory)}</p>
   ${report.urgent ? `<p>${esc(report.urgent)}</p>` : ""}
   ${report.next ? `<p>${esc(report.next)}</p>` : ""}
-  <h2>3. Test environment</h2>
+  <h2>${esc(heading.env)}</h2>
   <ul>${environment}</ul>
   ${script}
-  <h2>4. Test execution results</h2>
+  <h2>${esc(heading.results)}</h2>
   ${criteria}
-  <h2>5. Defects</h2>
-  ${defectIndex}
-  ${defectDetails}
-  <h2>6. Coverage</h2>
+  ${defects}
+  <h2>${esc(heading.coverage)}</h2>
   ${pages}
-  <h2>7. Tests to retain</h2>
-  ${tests}
-  <h2>8. Sign-off</h2>
+  ${retained}
+  <h2>${esc(heading.signoff)}</h2>
   <table class="signoff">
     <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
     <tbody>
@@ -540,153 +556,29 @@ function stepFigures(
   return items ? `<ol class="timeline">${items}</ol>` : "";
 }
 
-function acceptanceMarkdown(report: ReturnType<typeof buildReport>) {
-  const lines: string[] = [];
-  const url = report.control.find((row) => row.label === "Target URL")?.value ?? "";
-  const duration = report.control.find((row) => row.label === "Duration")?.value ?? "";
-  lines.push(`# Acceptance`);
-  lines.push("");
-  lines.push(`**${report.title}**`);
-  lines.push("");
-  lines.push(
-    `${report.passed}/${report.criteria.length || "—"} steps passed · ${report.recommendation}`,
-  );
-  lines.push("");
-  lines.push(`- **URL:** ${url}`);
-  lines.push(`- **Run:** ${report.status}`);
-  lines.push(`- **Date:** ${report.executed}`);
-  if (duration) lines.push(`- **Duration:** ${duration}`);
-  lines.push(`- **Prepared by:** ${report.author}`);
-  if (report.script) {
-    lines.push("");
-    lines.push("## Script");
-    lines.push("");
-    lines.push("```");
-    lines.push(report.script);
-    lines.push("```");
+function sectionHeadings(scope: ExportScope) {
+  if (scope === "acceptance") {
+    return {
+      control: "1. Document control",
+      summary: "2. Executive summary",
+      env: "3. Test environment",
+      results: "4. Test execution results",
+      defects: undefined,
+      coverage: "5. Coverage",
+      tests: undefined,
+      signoff: "6. Sign-off",
+    };
   }
-  lines.push("");
-  lines.push("## Acceptance");
-  lines.push("");
-  if (report.criteria.length === 0) {
-    lines.push(report.unscripted);
-  } else {
-    lines.push(`| # | Step | Expected | Result | Remarks | Page |`);
-    lines.push(`| --- | --- | --- | --- | --- | --- |`);
-    for (const item of report.criteria) {
-      lines.push(
-        `| ${item.index} | ${escapeTable(item.step)} | ${escapeTable(item.expected)} | ${item.result} | ${escapeTable(item.remarks || "—")} | ${escapeTable(item.page || "—")} |`,
-      );
-    }
-    lines.push("");
-    lines.push(
-      `**Totals:** ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped of ${report.criteria.length}.`,
-    );
-    lines.push("");
-    lines.push("_Viewport shot for each step is in the HTML and PDF exports._");
-  }
-  lines.push("");
-  lines.push("## Pages");
-  lines.push("");
-  if (report.pages.length === 0) {
-    lines.push("No pages were recorded.");
-  } else {
-    lines.push(`| Page | Title | HTTP | Load | Console errors |`);
-    lines.push(`| --- | --- | --- | --- | --- |`);
-    for (const page of report.pages) {
-      lines.push(
-        `| ${escapeTable(page.url)} | ${escapeTable(page.title)} | ${page.status} | ${page.load} | ${page.console} |`,
-      );
-    }
-    lines.push("");
-    lines.push("_Desktop and mobile shots are in the HTML and PDF exports._");
-  }
-  lines.push("");
-  lines.push("## Sign-off");
-  lines.push("");
-  lines.push("| Role | Name | Date | Signature |");
-  lines.push("| --- | --- | --- | --- |");
-  lines.push(`| Prepared by | ${report.author} | ${report.executed} | Automated run |`);
-  lines.push("| Reviewed by |  |  |  |");
-  lines.push("| Approved by |  |  |  |");
-  lines.push("");
-  return lines.join("\n");
-}
-
-function acceptanceHtml(
-  report: ReturnType<typeof buildReport>,
-  criteria: string,
-  script: string,
-  pages: string,
-) {
-  const url = report.control.find((row) => row.label === "Target URL")?.value ?? "";
-  const duration = report.control.find((row) => row.label === "Duration")?.value ?? "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Acceptance — ${esc(report.title)}</title>
-  <style>
-    :root { color-scheme: light; }
-    body { font: 12px/1.45 system-ui, sans-serif; color: #111; margin: 28px; }
-    h1 { font-size: 20px; margin: 0 0 4px; }
-    h2 { font-size: 14px; margin: 22px 0 8px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
-    h3 { font-size: 13px; margin: 16px 0 6px; }
-    p, li { font-size: 12px; }
-    table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; }
-    th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; vertical-align: top; }
-    th { background: #f3f3f3; font-weight: 600; }
-    .banner { color: #555; margin-bottom: 16px; }
-    .verdict { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
-    .mono, code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-    pre { background: #f6f6f6; padding: 8px; overflow: auto; }
-    .pass { color: #0a7a32; font-weight: 650; }
-    .fail { color: #b42318; font-weight: 650; }
-    .skipped, .pending, .running { color: #667085; }
-    .timeline { list-style: none; margin: 12px 0 0; padding: 0; }
-    .tl-item { display: flex; gap: 10px; }
-    .tl-rail { display: flex; flex-direction: column; align-items: center; width: 12px; }
-    .tl-dot { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: #999; }
-    .tl-dot.pass { background: #0a7a32; }
-    .tl-dot.fail { background: #b42318; }
-    .tl-item:not(:last-child) .tl-rail::after { content: ""; flex: 1; width: 1px; background: #ccc; }
-    .tl-body { min-width: 0; flex: 1; margin-bottom: 14px; page-break-inside: avoid; }
-    .tl-body img { display: block; width: 100%; height: auto; margin-top: 6px; border: 1px solid #ccc; background: #f6f6f6; }
-    .muted { color: #667085; }
-    .page-shot { page-break-inside: avoid; margin: 16px 0 20px; }
-    .page-shot figcaption { margin-bottom: 8px; }
-    .shot-label { color: #555; font-size: 11px; margin: 0 0 4px; }
-    .shots { display: flex; gap: 10px; align-items: flex-start; }
-    .shots > div { min-width: 0; }
-    .shots .desktop { flex: 1 1 70%; }
-    .shots .mobile { flex: 0 0 26%; }
-    .shots img { display: block; width: 100%; height: auto; border: 1px solid #ccc; background: #f6f6f6; }
-    .signoff td { height: 28px; }
-    @media print { body { margin: 16px; } a { color: inherit; text-decoration: none; } }
-  </style>
-</head>
-<body>
-  <p class="banner">ACCEPTANCE · ${esc(APP_NAME)} ${esc(APP_CREDIT)}</p>
-  <h1>${esc(report.title)}</h1>
-  <p class="verdict">${report.criteria.length ? `${report.passed}/${report.criteria.length} steps passed · ${esc(report.recommendation)}` : esc(report.recommendation)}</p>
-  <p>${esc(report.executed)} · ${esc(report.status)}${duration ? ` · ${esc(duration)}` : ""} · ${esc(report.author)}</p>
-  <p class="mono">${esc(url)}</p>
-  ${script}
-  <h2>Acceptance</h2>
-  ${criteria}
-  <h2>Pages</h2>
-  ${pages}
-  <h2>Sign-off</h2>
-  <table class="signoff">
-    <thead><tr><th>Role</th><th>Name</th><th>Date</th><th>Signature</th></tr></thead>
-    <tbody>
-      <tr><td>Prepared by</td><td>${esc(report.author)}</td><td>${esc(report.executed)}</td><td>Automated run</td></tr>
-      <tr><td>Reviewed by</td><td></td><td></td><td></td></tr>
-      <tr><td>Approved by</td><td></td><td></td><td></td></tr>
-    </tbody>
-  </table>
-</body>
-</html>`;
+  return {
+    control: "1. Document control",
+    summary: "2. Executive summary",
+    env: "3. Test environment",
+    results: "4. Test execution results",
+    defects: "5. Defects",
+    coverage: "6. Coverage",
+    tests: "7. Tests to retain",
+    signoff: "8. Sign-off",
+  };
 }
 
 function serializeFinding(finding: Finding, index: number) {

@@ -20,6 +20,7 @@ export function InspectionScriptSection({
   drafting,
   draftingBusy,
   onDraft,
+  onBrowseLibrary,
   disabled,
 }: {
   goal: string;
@@ -33,6 +34,7 @@ export function InspectionScriptSection({
   drafting: DraftPhase[];
   draftingBusy: boolean;
   onDraft: () => void;
+  onBrowseLibrary?: () => void;
   disabled?: boolean;
 }) {
   return (
@@ -64,6 +66,16 @@ export function InspectionScriptSection({
             >
               {draftingBusy ? "Drafting…" : "Draft steps"}
             </button>
+            {onBrowseLibrary ? (
+              <button
+                type="button"
+                className="probe-btn"
+                disabled={disabled || draftingBusy}
+                onClick={onBrowseLibrary}
+              >
+                Browse library
+              </button>
+            ) : null}
             <Link
               href="/settings"
               className="text-center text-[12px] text-muted-foreground underline-offset-2 hover:underline"

@@ -19,6 +19,17 @@ export function writeOperatorName(name: string) {
     OPERATOR_STORAGE_KEY,
     JSON.stringify({ name: name.trim() }),
   );
+  window.dispatchEvent(new Event("probe-operator"));
+}
+
+export function hasOperatorName() {
+  return Boolean(readOperatorName());
+}
+
+export function requireOperatorName() {
+  if (!hasOperatorName()) {
+    throw new Error("Add your name in Settings before exporting a report.");
+  }
 }
 
 export function preparedBy(name?: string | null) {

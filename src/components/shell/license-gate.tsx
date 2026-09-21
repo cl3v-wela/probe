@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { KEY_PLACEHOLDER, LICENSE_REQUIRED, maskKey, normalizeKey } from "@/lib/license";
 import { useLicense } from "@/lib/license/use-license";
+import { dismissWelcome, welcomeIsPending } from "@/lib/license/welcome";
 import { APP_NAME } from "@/lib/app";
+import { IS_TAURI } from "@/lib/backend";
+import { revealMainWindow } from "@/lib/reveal-main";
 import { ProbeField } from "@/components/probe-form";
 import { ProbeMark } from "./probe-mark";
+import { WelcomePanel } from "./welcome-panel";
 
 /**
  * Keeps the workspace behind a license key on gated builds. Everything below
@@ -13,7 +18,40 @@ import { ProbeMark } from "./probe-mark";
  * be moved and closed. Ungated builds render children straight away.
  */
 export function LicenseGate({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const { status, activate, recheck } = useLicense();
+  const [welcome, setWelcome] = useState(false);
+
+  useEffect(() => {
+    if (status.phase === "active") setWelcome(welcomeIsPending());
+  }, [status.phase]);
+
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    if (LICENSE_REQUIRED && status.phase === "loading") return;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!cancelled) void revealMainWindow();
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [status.phase]);
+
+  if (welcome && status.phase === "active") {
+    return (
+      <WelcomePanel
+        onDone={() => {
+          dismissWelcome();
+          setWelcome(false);
+          router.push("/");
+        }}
+      />
+    );
+  }
 
   if (!LICENSE_REQUIRED || status.phase === "off" || status.phase === "active") {
     return <>{children}</>;
@@ -67,8 +105,9 @@ function ActivateForm({
   return (
     <Panel title={`Activate ${APP_NAME}`}>
       <p className="text-[13px] text-muted-foreground">
-        Enter the license key you were given. It is checked with the license
-        server once, then this device stays activated.
+        {APP_NAME} inspects web and desktop products when there is no QA team.
+        Enter the license key you were given — it is checked once, then this
+        device stays activated.
       </p>
       {notice ? (
         <p className="mt-2 border-l-2 border-amber-500 pl-2 text-[12px] text-amber-700">{notice}</p>

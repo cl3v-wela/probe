@@ -74,7 +74,7 @@ export function FolderMenuItems({
 
   return (
     <>
-      <ActionMenuLabel>Folder</ActionMenuLabel>
+      <ActionMenuLabel>Move to folder</ActionMenuLabel>
       {folders.map((folder) => (
         <ActionMenuItem
           key={folder.id}

@@ -17,9 +17,15 @@ A bot cannot replace a stubborn human on a release candidate. It can inspect a w
 
 Add a script when you need a specific path (sign-in, a table row, an upload). While the run is live, the inspection streams into the report so you can click, type, and attach files from Probe — Chromium’s own file dialog cannot appear in that preview, so Probe opens its picker and hands the file to the page.
 
-**Desktop products.** On the desktop app, pick an `.exe` / `.app`. Probe launches Electron apps through Playwright, and Chromium / Edge WebView2 / Tauri windows over a debug port. Native Win32, WPF, WinUI, or Qt without a webview cannot be driven; for those, Probe still drafts an install / windowing / keyboard / files / crash-recovery playbook from the platform and features you name.
+**Desktop products.** On the desktop app, pick an `.exe` / `.app`. Probe closes a running copy so it can attach, then launches Electron apps through Playwright, and Chromium / Edge WebView2 / Tauri windows over a debug port. The app is already open — start the script with `click`, `fill`, or `see`, not `goto`. Native Win32, WPF, WinUI, or Qt without a webview cannot be driven; for those, Probe still drafts an install / windowing / keyboard / files / crash-recovery playbook from the platform and features you name.
 
-**Organize.** Name each inspection, add a short note, and drop inspections and playbooks into folders. On the desktop app, **Settings → Data** writes a zip of everything (inspections, screenshots, favorites, playbooks, folders). Restore replaces what is on that device. License and settings stay out of the zip.
+**Organize.** Name each inspection, add a short note, favorite important runs, and drop inspections and playbooks into folders. The sidebar loads lists in pages as you scroll — you are not pulling every record at once.
+
+**Compare.** When a run finishes, open **Compare** to see what changed vs a baseline or the run you **Run again** from: fixed, new, and unchanged findings, plus score and ship / caution / block deltas. On a good run, use **Set as baseline** (action menu) to pin it as the reference for that URL and script; the next rerun diffs against that instead of guessing from memory.
+
+**Reports.** Export Markdown, HTML, or PDF. The full report is the ship document (control, summary, environment, steps, defects, coverage, tests to keep, sign-off). **Acceptance** is the same document without Defects and Tests to retain.
+
+**Step library.** After a scripted run, **Save steps to library** publishes a redacted copy (passwords and file paths stripped) to Supabase so other licensed Probe users can reuse it. On Web audit, **Browse library** inserts those steps into the script box — it does not start a run. Your name in Settings is the author. Run `supabase/recipes.sql` once on the same project as the licenses, then reload the API schema (`NOTIFY pgrst, 'reload schema';` in SQL Editor, or wait about a minute). The library is hidden until this build has Supabase configured and the app is activated.
 
 ## Scripts
 
@@ -49,7 +55,17 @@ click "Overdue 0–29"
 | `wait <ms \| text>` | Pause for milliseconds, or until the text is on screen. |
 | `pause` | Hand over for sign-in / OTP; press Continue when done. |
 
-An optional **Goal** can draft those steps with an API key from **Settings → AI**. The inspector itself does not need a model.
+An optional **Goal** can draft those steps with an API key from **Settings → AI drafting**. The inspector itself does not need a model.
+
+## Settings
+
+**General** — theme and the name printed on exported reports.
+
+**AI drafting** — API key, base URL, and model for **Draft steps** on the web audit form only.
+
+**Desktop** — license (release builds) and **Backup & restore** (zip of inspections, screenshots, favorites, playbooks, folders, and baselines). Restore replaces local data; license and in-app preferences stay out of the zip.
+
+**About** — app version.
 
 ## Run it
 
@@ -112,17 +128,51 @@ How the two targets differ under the hood:
 | Crawl | Playwright inside the Next server | Node sidecar (`src-tauri/crawler/`, built by `npm run crawler:build`) |
 | App inspect | Not available | Electron, or Chromium / WebView2 / Tauri over CDP |
 | Storage | `.data/` | App data dir |
-| Backup / restore | Server disk only | Zip from **Settings → Data** (replace semantics) |
+| Backup / restore | Server disk only | Zip from **Settings → Desktop → Backup & restore** |
+| Baselines | Same as inspections | **Set as baseline** per URL + script; stored in `meta/baselines.json` |
 
 Pages talk to a single `ProbeBackend` interface (`src/lib/backend/`); the build target picks the implementation.
+
+## CI / headless inspect
+
+Probe can gate a deploy or pull request from the same crawler the desktop app uses:
+
+```bash
+npm run crawler:build   # once, or inspect runs this for you
+npx playwright install chromium
+
+npm run inspect -- \
+  --url https://staging.example.com \
+  --script @scripts/smoke.txt \
+  --fail-on caution \
+  --output probe-report.json \
+  --format json
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--url` / `--app` | Target to inspect |
+| `--script` | Inline steps, or `@path/to/script.txt` |
+| `--fail-on ship\|caution\|block` | Exit **2** when the release call is at or above this level |
+| `--output` | Write JSON, HTML, or Markdown report |
+| `--format json\|html\|markdown` | Output format (default `json`) |
+| `--timeout-ms` | Stop after N ms (exit **3**) |
+| `--ci` | Headless CI mode (on by default when gating or `--output` is set) |
+
+Exit codes: **0** pass · **1** run error · **2** gate failed · **3** timed out.
+
+Data lands in `PROBE_DATA_DIR` (default `.data/` under the repo). Scripts with `pause` cannot finish in CI — sign in before the run or drop the pause step.
+
+Copy `.github/workflows/probe-inspect.example.yml` for a GitHub Actions template.
 
 ## Use it on a team of one
 
 1. Run Probe against every UI change, starting with a URL you own so you know what a failing report looks like.
-2. Treat critical and high findings as a merge gate.
-3. Copy the generated tests into Playwright, XCTest, or a paper checklist and keep them after you fix the defect.
-4. For native desktop shipping, run the generated playbook on a machine that is not your dev box.
-5. After a scripted run, keep the live preview open for OTP or file attach, then Continue.
+2. When a staging run is good enough to ship, **Set as baseline** so the next run shows a clear diff.
+3. Treat critical and high findings as a merge gate (`npm run inspect -- --fail-on caution` on CI, or the same judgment by hand in the app).
+4. Copy the generated tests into Playwright, XCTest, or a paper checklist and keep them after you fix the defect.
+5. For native desktop shipping, run the generated playbook on a machine that is not your dev box.
+6. After a scripted run, keep the live preview open for OTP or file attach, then **Continue**.
 
 ## Limits
 
@@ -133,4 +183,4 @@ Pages talk to a single `ProbeBackend` interface (`src/lib/backend/`); the build 
 
 ## Stack
 
-Next.js, Playwright, shadcn/ui, and Tauri 2 for the desktop shell. No database — inspections and playbooks are files, folders live in `meta/folders.json`, and a desktop backup is a zip.
+Next.js, Playwright, shadcn/ui, and Tauri 2 for the desktop shell. Inspections and playbooks are files; sidebar lists read lightweight indexes under `meta/` (`audits-index.json`, `plans-index.json`, plus `folders.json` and `baselines.json`); a desktop backup is a zip. License keys and the shared step library use Supabase RPCs (tables are not readable with the anon key). Headless CI uses the same crawler bundle as the desktop sidecar (`npm run inspect`, built by `npm run crawler:build`).

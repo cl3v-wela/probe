@@ -1,4 +1,5 @@
 mod backup;
+mod baselines;
 mod crawler;
 mod device;
 mod folders;
@@ -8,7 +9,36 @@ mod store;
 use crawler::{DraftStepsInput, StartAuditInput};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{Emitter, Manager, State};
+
+static MAIN_REVEALED: AtomicBool = AtomicBool::new(false);
+
+fn reveal_main_window(app: &tauri::AppHandle) {
+    if MAIN_REVEALED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.hide();
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            if let Some(splash) = handle.get_webview_window("splash") {
+                let _ = splash.close();
+            }
+        });
+    }
+}
+
+#[tauri::command]
+fn reveal_main(app: tauri::AppHandle) {
+    reveal_main_window(&app);
+}
 
 pub struct AppState {
     data_dir: PathBuf,
@@ -73,6 +103,11 @@ fn list_audits_page(state: State<'_, AppState>, offset: usize, limit: usize) -> 
 #[tauri::command]
 fn get_audit(state: State<'_, AppState>, id: String) -> Option<Value> {
     store::get_audit(&state.data_dir, &id)
+}
+
+#[tauri::command]
+fn get_audit_live(state: State<'_, AppState>, id: String) -> Option<Value> {
+    store::get_audit_live(&state.data_dir, &id)
 }
 
 #[tauri::command]
@@ -319,8 +354,70 @@ async fn rerun_audit(state: State<'_, AppState>, id: String) -> Result<Value, St
     .map_err(|e| e.to_string())??;
     if let Some(next_id) = result.get("id").and_then(Value::as_str) {
         folders::copy_assignment(&folder_dir, "audits", &previous_id, next_id);
+        let data_dir = state.data_dir.clone();
+        let source = previous_id;
+        let next = next_id.to_string();
+        tauri::async_runtime::spawn_blocking(move || {
+            store::set_source_audit(&data_dir, &next, &source)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     }
     Ok(result)
+}
+
+#[tauri::command]
+fn set_baseline(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let audit = store::get_audit(&state.data_dir, &id).ok_or("Inspection not found")?;
+    let status = audit
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pages = audit
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    if status != "completed" && !(status == "stopped" && pages > 0) {
+        return Err("Finish the inspection before setting a baseline.".into());
+    }
+    let run_key = audit
+        .get("runKey")
+        .and_then(Value::as_str)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| baselines::audit_run_key(&audit));
+    if audit.get("runKey").and_then(Value::as_str).is_none() {
+        store::set_run_key(&state.data_dir, &id, &run_key)?;
+    }
+    baselines::set_baseline(&state.data_dir, &run_key, &id)?;
+    Ok(serde_json::json!({ "runKey": run_key }))
+}
+
+#[tauri::command]
+fn resolve_compare_audit_id(state: State<'_, AppState>, id: String) -> Result<Option<String>, String> {
+    let audit = store::get_audit(&state.data_dir, &id).ok_or("Inspection not found")?;
+    let current_id = audit
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let run_key = audit
+        .get("runKey")
+        .and_then(Value::as_str)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| baselines::audit_run_key(&audit));
+    if let Some(baseline) = baselines::get_baseline(&state.data_dir, &run_key) {
+        if baseline != current_id {
+            return Ok(Some(baseline));
+        }
+    }
+    if let Some(source) = audit.get("sourceAuditId").and_then(Value::as_str) {
+        if !source.is_empty() && source != current_id {
+            return Ok(Some(source.to_string()));
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -385,9 +482,16 @@ pub fn run() {
                 crawler_dir: crawler_dir(app),
                 demo_url,
             });
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(15));
+                reveal_main_window(&handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            reveal_main,
             audits_dir,
             demo_url,
             device_identity,
@@ -396,6 +500,7 @@ pub fn run() {
             clear_data,
             list_audits_page,
             get_audit,
+            get_audit_live,
             list_plans_page,
             get_plan,
             save_plan,
@@ -416,6 +521,8 @@ pub fn run() {
             continue_audit,
             stop_audit,
             rerun_audit,
+            set_baseline,
+            resolve_compare_audit_id,
             draft_steps,
         ])
         .run(tauri::generate_context!())

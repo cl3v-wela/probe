@@ -55,7 +55,7 @@ export function ActionMenu({
         <div
           role="menu"
           hidden={!open}
-          className="absolute top-full right-0 z-20 mt-1 min-w-44 border border-[var(--rule)] bg-[var(--paper)] py-1 shadow-sm"
+          className="absolute top-full right-0 z-20 mt-1 min-w-52 border border-[var(--rule)] bg-[var(--paper)] py-1 shadow-sm"
         >
           {children}
         </div>
@@ -97,7 +97,7 @@ export function ActionMenuSeparator() {
 
 export function ActionMenuLabel({ children }: { children: ReactNode }) {
   return (
-    <p className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+    <p className="px-2.5 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
       {children}
     </p>
   );

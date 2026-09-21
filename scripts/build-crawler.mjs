@@ -27,7 +27,7 @@ await build({
   logLevel: "info",
   tsconfig: path.join(root, "tsconfig.json"),
   allowOverwrite: true,
-  external: ["playwright", "playwright-core"],
+  external: ["playwright", "playwright-core", "sharp"],
 });
 
 for (const pkg of ["playwright", "playwright-core"]) {

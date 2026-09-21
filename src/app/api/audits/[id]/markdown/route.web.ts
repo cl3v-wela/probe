@@ -1,4 +1,4 @@
-import { getAudit, loadAuditImageUris } from "@/lib/audit/store";
+import { getAudit } from "@/lib/audit/store";
 import { auditFileName, renderAuditExport } from "@/lib/audit/report";
 import { EXPORT_META, isExportFormat, isExportScope } from "@/lib/export/formats";
 
@@ -19,11 +19,20 @@ export async function GET(
   const scopeParam = params_url.searchParams.get("scope");
   const format = isExportFormat(formatParam) ? formatParam : "markdown";
   const scope = isExportScope(scopeParam) ? scopeParam : "full";
-  const by = params_url.searchParams.get("by") ?? undefined;
-  const images =
-    format === "html" ? await loadAuditImageUris(audit) : {};
+  const by = params_url.searchParams.get("by")?.trim() ?? "";
+  if (!by) {
+    return new Response("Add your name in Settings before exporting a report.", {
+      status: 400,
+    });
+  }
+  const origin = new URL(req.url).origin;
+  const imageUrl =
+    format === "html"
+      ? (filename: string) =>
+          `${origin}/api/audits/${id}/files/${encodeURIComponent(filename)}`
+      : undefined;
   const meta = EXPORT_META[format];
-  return new Response(renderAuditExport(audit, format, images, scope, by), {
+  return new Response(renderAuditExport(audit, format, {}, scope, by, imageUrl), {
     headers: {
       "Content-Type": meta.mime,
       "Content-Disposition": `attachment; filename="${auditFileName(audit, format, scope)}"`,

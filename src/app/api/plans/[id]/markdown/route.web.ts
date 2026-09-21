@@ -18,7 +18,12 @@ export async function GET(
   const formatParam = search.get("format");
   const format = isExportFormat(formatParam) ? formatParam : "markdown";
   const meta = EXPORT_META[format];
-  const by = search.get("by") ?? undefined;
+  const by = search.get("by")?.trim() ?? "";
+  if (!by) {
+    return new Response("Add your name in Settings before exporting a report.", {
+      status: 400,
+    });
+  }
   return new Response(renderPlanExport(plan, format, by), {
     headers: {
       "Content-Type": meta.mime,

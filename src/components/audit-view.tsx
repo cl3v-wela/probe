@@ -2,23 +2,56 @@
 
 import { Star } from "lucide-react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { Audit } from "@/lib/audit/types";
+import type { Audit, AuditLiveSnapshot } from "@/lib/audit/types";
+import { diffAudits, diffSummary, type AuditDiff } from "@/lib/audit/diff";
 import { backend } from "@/lib/backend";
 import { formatDate, releaseCopy } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AuditEditForm } from "./audit-edit-form";
-import { AuditReport } from "./audit-report";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "./action-menu";
 import { DeleteDialog } from "./confirm-delete";
 import { FolderMenuItems } from "./folder-actions";
 import { ExportMenuItems, useExportReport } from "./export-actions";
+import { SaveRecipeDialog, useRecipeLibrary } from "./recipe-library";
 import { EmptyPane, Screen } from "./shell/screen";
 import { useToast } from "./shell/toast";
 import { Skeleton, SkeletonLines } from "./ui/skeleton";
 
-const POLL_MS = 800;
+const POLL_MS = 1200;
+const POLL_IDLE_MS = 2000;
+
+/** Mirrors the report layout: summary strip, tab row, then a few table rows. */
+function AuditSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading inspection" className="flex flex-col">
+      <div className="border-b border-[var(--rule)] px-3 py-2">
+        <Skeleton className="h-3 w-72" />
+        <Skeleton className="mt-2 h-1 w-full" />
+        <Skeleton className="mt-2 h-3 w-48" />
+      </div>
+      <div className="flex gap-3 border-b border-[var(--rule)] px-3 py-1.5">
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-3 w-12" />
+      </div>
+      <div className="flex flex-col gap-2.5 px-3 py-3">
+        <SkeletonLines lines={5} />
+      </div>
+    </div>
+  );
+}
+
+const AuditReport = dynamic(
+  () => import("./audit-report").then((mod) => ({ default: mod.AuditReport })),
+  { loading: () => <AuditSkeleton /> },
+);
+
+function mergeLive(audit: Audit, live: AuditLiveSnapshot): Audit {
+  return { ...audit, ...live };
+}
 
 type State =
   | { phase: "loading" }
@@ -44,7 +77,6 @@ export function AuditView() {
 }
 
 function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
-  const router = useRouter();
   const [state, setState] = useState<State>({ phase: "loading" });
 
   useEffect(() => {
@@ -59,6 +91,37 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
 
     async function tick() {
       try {
+        if (last && isLive(last.status)) {
+          const live = await backend().getAuditLive(id);
+          if (cancelled) return;
+          if (!live) {
+            misses += 1;
+            if (misses < 8) {
+              timer = setTimeout(tick, POLL_MS);
+              return;
+            }
+            setState({ phase: "missing" });
+            return;
+          }
+          misses = 0;
+          const unchanged = live.updatedAt === last.updatedAt;
+          const audit = mergeLive(last, live);
+          last = audit;
+          if (!unchanged) {
+            setState({ phase: "ready", audit });
+          }
+          if (isLive(live.status)) {
+            timer = setTimeout(tick, unchanged ? POLL_IDLE_MS : POLL_MS);
+          } else {
+            const full = await backend().getAudit(id);
+            if (full && !cancelled) {
+              last = full;
+              setState({ phase: "ready", audit: full });
+            }
+          }
+          return;
+        }
+
         const audit = await backend().getAudit(id);
         if (cancelled) return;
         if (!audit) {
@@ -125,45 +188,14 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
       );
 
     return (
-      <Screen
-        title={audit.label}
-        description={
-          editing
-            ? "Edit"
-            : audit.description
-              ? `${audit.description} · ${meta}`
-              : meta
-        }
-        actions={
-          <span className="flex items-center gap-1.5">
-            <FavoriteButton audit={audit} onChange={setFavorite} />
-            {live ? (
-              <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
-            ) : editing ? (
-              <button
-                type="button"
-                className="probe-btn"
-                onClick={() => router.push(`/audits?id=${audit.id}`)}
-              >
-                Cancel
-              </button>
-            ) : audit.status === "completed" ||
-              audit.status === "failed" ||
-              audit.status === "stopped" ? (
-              <AuditActions audit={audit} />
-            ) : null}
-          </span>
-        }
-      >
-        {editing && !live ? (
-          <AuditEditForm
-            audit={audit}
-            onSaved={(next) => setState({ phase: "ready", audit: next })}
-          />
-        ) : (
-          <AuditReport audit={audit} />
-        )}
-      </Screen>
+      <AuditReadyScreen
+        audit={audit}
+        editing={editing}
+        live={live}
+        meta={meta}
+        setFavorite={setFavorite}
+        onSaved={(next) => setState({ phase: "ready", audit: next })}
+      />
     );
   }
 
@@ -179,24 +211,105 @@ function AuditLoader({ id, editing }: { id: string; editing: boolean }) {
   );
 }
 
-/** Mirrors the report layout: summary strip, tab row, then a few table rows. */
-function AuditSkeleton() {
+function AuditReadyScreen({
+  audit,
+  editing,
+  live,
+  meta,
+  setFavorite,
+  onSaved,
+}: {
+  audit: Audit;
+  editing: boolean;
+  live: boolean;
+  meta: string;
+  setFavorite: (favorite: boolean) => void;
+  onSaved: (audit: Audit) => void;
+}) {
+  const router = useRouter();
+  const [baseline, setBaseline] = useState<Audit | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadBaseline() {
+      const comparable =
+        audit.status === "completed" ||
+        (audit.status === "stopped" && audit.pages.length > 0);
+      if (!comparable) {
+        if (!cancelled) setBaseline(null);
+        return;
+      }
+      const compareId = await backend().resolveCompareAuditId(audit.id);
+      if (!compareId) {
+        if (!cancelled) setBaseline(null);
+        return;
+      }
+      const other = await backend().getAudit(compareId);
+      if (!cancelled) setBaseline(other);
+    }
+
+    void loadBaseline();
+    const onBaseline = () => void loadBaseline();
+    window.addEventListener("probe-baseline", onBaseline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("probe-baseline", onBaseline);
+    };
+  }, [audit.id, audit.status, audit.updatedAt, audit.pages.length]);
+
+  const diff: AuditDiff | null = baseline ? diffAudits(baseline, audit) : null;
+  const compareMeta =
+    diff && diff.scoreDelta !== null
+      ? `${diff.scoreDelta > 0 ? "+" : ""}${diff.scoreDelta} vs baseline · ${diffSummary(diff)}`
+      : diff
+        ? diffSummary(diff)
+        : null;
+  const tail = compareMeta ? `${compareMeta} · ${meta}` : meta;
+  const description = editing
+    ? "Edit"
+    : audit.description
+      ? `${audit.description} · ${tail}`
+      : tail;
+
   return (
-    <div aria-busy="true" aria-label="Loading inspection" className="flex flex-col">
-      <div className="border-b border-[var(--rule)] px-3 py-2">
-        <Skeleton className="h-3 w-72" />
-        <Skeleton className="mt-2 h-1 w-full" />
-        <Skeleton className="mt-2 h-3 w-48" />
-      </div>
-      <div className="flex gap-3 border-b border-[var(--rule)] px-3 py-1.5">
-        <Skeleton className="h-3 w-16" />
-        <Skeleton className="h-3 w-20" />
-        <Skeleton className="h-3 w-12" />
-      </div>
-      <div className="flex flex-col gap-2.5 px-3 py-3">
-        <SkeletonLines lines={5} />
-      </div>
-    </div>
+    <Screen
+      title={audit.label}
+      description={description}
+      actions={
+        <span className="flex items-center gap-1.5">
+          <FavoriteButton audit={audit} onChange={setFavorite} />
+          {live ? (
+            <LiveActions id={audit.id} waiting={audit.status === "waiting"} />
+          ) : editing ? (
+            <button
+              type="button"
+              className="probe-btn"
+              onClick={() => router.push(`/audits?id=${audit.id}`)}
+            >
+              Cancel
+            </button>
+          ) : audit.status === "completed" ||
+            audit.status === "failed" ||
+            audit.status === "stopped" ? (
+            <AuditActions audit={audit} canExport={canExportAudit(audit)} />
+          ) : null}
+        </span>
+      }
+    >
+      {editing && !live ? (
+        <AuditEditForm audit={audit} onSaved={onSaved} />
+      ) : (
+        <AuditReport audit={audit} diff={diff} />
+      )}
+    </Screen>
+  );
+}
+
+function canExportAudit(audit: Audit) {
+  return (
+    audit.status === "completed" ||
+    (audit.status === "stopped" && audit.pages.length > 0)
   );
 }
 
@@ -243,15 +356,20 @@ function FavoriteButton({
   );
 }
 
-function AuditActions({ audit }: { audit: Audit }) {
+function AuditActions({
+  audit,
+  canExport,
+}: {
+  audit: Audit;
+  canExport: boolean;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const canExport =
-    audit.status === "completed" ||
-    (audit.status === "stopped" && audit.pages.length > 0);
+  const [saveRecipeOpen, setSaveRecipeOpen] = useState(false);
+  const library = useRecipeLibrary();
   const exported = useExportReport("audit", audit.id);
   const locked = busy || exported.busy;
   const message = error ?? exported.error;
@@ -268,6 +386,20 @@ function AuditActions({ audit }: { audit: Audit }) {
       router.push(`/audits?id=${next.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  }
+
+  async function markBaseline() {
+    setBusy(true);
+    setError(null);
+    try {
+      await backend().setBaseline(audit.id);
+      window.dispatchEvent(new Event("probe-baseline"));
+      toast("Baseline saved for this target and script.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
       setBusy(false);
     }
   }
@@ -298,6 +430,14 @@ function AuditActions({ audit }: { audit: Audit }) {
         {canExport ? (
           <>
             <ActionMenuSeparator />
+            <ActionMenuItem disabled={locked} onSelect={() => void markBaseline()}>
+              Set as baseline
+            </ActionMenuItem>
+            {library.available && audit.script?.trim() ? (
+              <ActionMenuItem disabled={locked} onSelect={() => setSaveRecipeOpen(true)}>
+                Save steps to library
+              </ActionMenuItem>
+            ) : null}
             <ExportMenuItems
               kind="audit"
               disabled={locked}
@@ -318,6 +458,15 @@ function AuditActions({ audit }: { audit: Audit }) {
         busy={locked}
         onOpenChange={setDeleteOpen}
         onConfirm={remove}
+      />
+      <SaveRecipeDialog
+        open={saveRecipeOpen}
+        title={audit.label}
+        note={audit.description}
+        targetUrl={audit.targetUrl}
+        script={audit.script ?? ""}
+        onOpenChange={setSaveRecipeOpen}
+        onPublished={() => toast("Steps published to the shared library.")}
       />
       <button type="button" className="probe-btn-primary" disabled={locked} onClick={() => void runAgain()}>
         {busy ? "Starting…" : "Run again"}

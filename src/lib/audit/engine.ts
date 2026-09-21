@@ -24,6 +24,7 @@ import {
   throwIfStopped,
   touchHeartbeat,
 } from "./store";
+import { writeScreenshotThumbnail } from "./thumbnails";
 import type { AcceptanceCriterion, Audit, Finding, PageResult } from "./types";
 
 const PAGE_TIMEOUT_MS = 20_000;
@@ -132,6 +133,7 @@ export async function runAudit(id: string): Promise<Audit> {
               path: screenshotPath(id, name),
               fullPage: false,
             });
+            void writeScreenshotThumbnail(id, name).catch(() => undefined);
             return name;
           } catch {
             return undefined;
@@ -505,6 +507,7 @@ async function inspectPage(
       fullPage: false,
     });
     screenshotDesktop = desktopName;
+    void writeScreenshotThumbnail(audit.id, desktopName).catch(() => undefined);
     // Scripted runs already hold a viewport shot per step, and swapping the
     // viewport resizes the headed window, which reads as flicker. Only crawl
     // runs take the mobile shot, since that is where the layout finding matters.
@@ -516,6 +519,7 @@ async function inspectPage(
         fullPage: false,
       });
       screenshotMobile = mobileName;
+      void writeScreenshotThumbnail(audit.id, mobileName).catch(() => undefined);
       await page.setViewportSize({ width: 1280, height: 800 });
     }
   } catch {

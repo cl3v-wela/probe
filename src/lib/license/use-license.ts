@@ -5,6 +5,7 @@ import { activateLicense, checkLicense, deactivateLicense } from "./client";
 import { currentDevice } from "./device";
 import { GRACE_MS, LICENSE_REQUIRED, RECHECK_MS, type License, type LicenseCode } from "./index";
 import { clearLicense, readLicense, writeLicense } from "./storage";
+import { markWelcomePending } from "./welcome";
 
 /**
  * One license state for the whole window, shared by the gate and Settings.
@@ -107,6 +108,7 @@ async function activate(rawKey: string): Promise<string | null> {
   const result = await activateLicense(rawKey, device);
   if (!result.ok) return result.message;
   writeLicense(result.license);
+  markWelcomePending();
   set({ phase: "active", license: result.license, verifying: false });
   return null;
 }

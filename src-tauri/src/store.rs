@@ -223,7 +223,44 @@ fn page_result(items: Vec<Value>, total: usize, offset: usize) -> Value {
     })
 }
 
+fn audits_index_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("meta").join("audits-index.json")
+}
+
+fn load_audit_summaries_from_index(data_dir: &Path) -> Option<Vec<Value>> {
+    let raw = fs::read_to_string(audits_index_path(data_dir)).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let items = parsed.get("items")?.as_object()?;
+    let mut summaries: Vec<Value> = items.values().cloned().collect();
+    sort_audits_for_list(&mut summaries);
+    Some(summaries)
+}
+
+fn reconcile_live_summaries(data_dir: &Path, summaries: &mut [Value]) {
+    for summary in summaries.iter_mut() {
+        let status = summary
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !is_live_status(status) {
+            continue;
+        }
+        let Some(id) = summary.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(audit) = get_audit(data_dir, id) {
+            *summary = audit_summary(&audit);
+        }
+    }
+}
+
 pub fn list_audits_page(data_dir: &Path, offset: usize, limit: usize) -> Value {
+    if let Some(mut all) = load_audit_summaries_from_index(data_dir) {
+        reconcile_live_summaries(data_dir, &mut all);
+        let total = all.len();
+        let items: Vec<Value> = all.into_iter().skip(offset).take(limit).collect();
+        return page_result(items, total, offset);
+    }
     let mut all = list_audits(data_dir);
     sort_audits_for_list(&mut all);
     let total = all.len();
@@ -236,7 +273,43 @@ pub fn list_audits_page(data_dir: &Path, offset: usize, limit: usize) -> Value {
     page_result(items, total, offset)
 }
 
+pub fn get_audit_live(data_dir: &Path, id: &str) -> Option<Value> {
+    let audit = get_audit(data_dir, id)?;
+    Some(serde_json::json!({
+        "id": audit.get("id").cloned().unwrap_or(Value::Null),
+        "status": audit.get("status").cloned().unwrap_or(Value::Null),
+        "progress": audit.get("progress").cloned().unwrap_or(Value::Null),
+        "currentUrl": audit.get("currentUrl").cloned().unwrap_or(Value::Null),
+        "liveUrl": audit.get("liveUrl").cloned().unwrap_or(Value::Null),
+        "updatedAt": audit.get("updatedAt").cloned().unwrap_or(Value::Null),
+        "criteria": audit.get("criteria").cloned().unwrap_or(Value::Null),
+        "error": audit.get("error").cloned().unwrap_or(Value::Null),
+        "targetUrl": audit.get("targetUrl").cloned().unwrap_or(Value::Null),
+        "label": audit.get("label").cloned().unwrap_or(Value::Null),
+        "script": audit.get("script").cloned().unwrap_or(Value::Null),
+        "headed": audit.get("headed").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+fn plans_index_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("meta").join("plans-index.json")
+}
+
+fn load_plan_summaries_from_index(data_dir: &Path) -> Option<Vec<Value>> {
+    let raw = fs::read_to_string(plans_index_path(data_dir)).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let items = parsed.get("items")?.as_object()?;
+    let mut summaries: Vec<Value> = items.values().cloned().collect();
+    summaries.sort_by(|a, b| created_at(b).cmp(created_at(a)));
+    Some(summaries)
+}
+
 pub fn list_plans_page(data_dir: &Path, offset: usize, limit: usize) -> Value {
+    if let Some(all) = load_plan_summaries_from_index(data_dir) {
+        let total = all.len();
+        let items: Vec<Value> = all.into_iter().skip(offset).take(limit).collect();
+        return page_result(items, total, offset);
+    }
     let all = list_plans(data_dir);
     let total = all.len();
     let items: Vec<Value> = all
@@ -474,4 +547,26 @@ pub fn save_plan(data_dir: &Path, plan: &Value) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_string_pretty(plan).map_err(|e| e.to_string())?;
     fs::write(dir.join(format!("{id}.json")), body).map_err(|e| e.to_string())
+}
+
+pub fn set_run_key(data_dir: &Path, id: &str, run_key: &str) -> Result<(), String> {
+    if !is_safe_id(id) {
+        return Err("Inspection not found".into());
+    }
+    let mut audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    audit["runKey"] = serde_json::Value::String(run_key.to_string());
+    let dir = audits_dir(data_dir).join(id);
+    let body = serde_json::to_string_pretty(&audit).map_err(|e| e.to_string())?;
+    fs::write(dir.join("audit.json"), body).map_err(|e| e.to_string())
+}
+
+pub fn set_source_audit(data_dir: &Path, id: &str, source_id: &str) -> Result<(), String> {
+    if !is_safe_id(id) || !is_safe_id(source_id) {
+        return Err("Inspection not found".into());
+    }
+    let mut audit = get_audit(data_dir, id).ok_or("Inspection not found")?;
+    audit["sourceAuditId"] = Value::String(source_id.to_string());
+    let dir = audits_dir(data_dir).join(id);
+    let body = serde_json::to_string_pretty(&audit).map_err(|e| e.to_string())?;
+    fs::write(dir.join("audit.json"), body).map_err(|e| e.to_string())
 }

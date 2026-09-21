@@ -5,29 +5,20 @@
  * of JSON from stdout (the freshly created audit, or `{ "error": ... }`), and
  * then leaves this process alone. Progress is written to the audit file on
  * disk, which the UI polls, so nothing else has to cross the process boundary.
+ *
+ * CI / local gate: pass `--fail-on`, `--output`, or `--ci` for headless mode
+ * (see `npm run inspect`).
  */
 import { draftInspectionSteps } from "@/lib/ai/draft";
-import { runAudit } from "@/lib/audit/engine";
-import { createAudit } from "@/lib/audit/store";
-import { parseInspectTarget } from "@/lib/urls";
+import { runInspectCli, type InspectCliArgs } from "@/lib/audit/inspect-cli";
 
-type Args = {
-  url?: string;
-  app?: string;
-  label?: string;
-  description?: string;
-  maxPages?: number;
-  interact?: boolean;
-  script?: string;
-  headed?: boolean;
-  draft?: boolean;
-  goal?: string;
-  aiBase?: string;
-  aiModel?: string;
-};
-
-function parseArgs(argv: string[]): Args {
-  const args: Args = {};
+function parseArgs(argv: string[]): InspectCliArgs & { draft?: boolean; goal?: string; aiBase?: string; aiModel?: string } {
+  const args: InspectCliArgs & {
+    draft?: boolean;
+    goal?: string;
+    aiBase?: string;
+    aiModel?: string;
+  } = {};
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = argv[index + 1];
@@ -64,6 +55,28 @@ function parseArgs(argv: string[]): Args {
         args.headed = value !== "0" && value !== "false";
         index += 1;
         break;
+      case "--ci":
+        args.ci = true;
+        break;
+      case "--fail-on":
+        args.failOn = value;
+        index += 1;
+        break;
+      case "--timeout-ms":
+        args.timeoutMs = Number(value);
+        index += 1;
+        break;
+      case "--output":
+        args.output = value;
+        index += 1;
+        break;
+      case "--format":
+        args.format = value;
+        index += 1;
+        break;
+      case "--json-stdout":
+        args.jsonStdout = true;
+        break;
       case "--draft-steps":
         args.draft = true;
         break;
@@ -94,8 +107,6 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.draft) {
     try {
-      // Phase lines go out first; the shell forwards each as a UI event and
-      // treats the final { script } / { error } line as the result.
       const script = await draftInspectionSteps(
         {
           url: args.url || "",
@@ -114,38 +125,8 @@ async function main() {
     return;
   }
 
-  const rawTarget = args.app?.trim() || args.url?.trim();
-  if (!rawTarget) {
-    emit({ error: "Paste a URL or choose an app to inspect." });
-    process.exit(1);
-  }
-
-  let targetUrl: string;
-  try {
-    targetUrl = parseInspectTarget(rawTarget);
-  } catch (error) {
-    emit({ error: error instanceof Error ? error.message : "Invalid URL" });
-    process.exit(1);
-  }
-
-  let audit;
-  try {
-    audit = await createAudit({
-      targetUrl,
-      label: args.label,
-      description: args.description,
-      maxPages: Number.isFinite(args.maxPages) ? args.maxPages : undefined,
-      interact: args.interact,
-      script: args.script,
-      headed: args.headed,
-    });
-  } catch (error) {
-    emit({ error: error instanceof Error ? error.message : "Invalid steps" });
-    process.exit(1);
-  }
-  emit(audit);
-
-  await runAudit(audit.id);
+  const code = await runInspectCli(args);
+  process.exit(code);
 }
 
 main().catch((error) => {

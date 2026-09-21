@@ -22,6 +22,7 @@ export async function POST(
       maxPages: previous.maxPages,
       interact: previous.interact,
       script: await scriptForRerun(id),
+      sourceAuditId: id,
       // Not carried over: older scripted runs had the window forced on.
     });
     const { copyAssignment } = await import("@/lib/folders/store");

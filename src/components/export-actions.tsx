@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { backend } from "@/lib/backend";
 import {
   EXPORT_FORMATS,
@@ -8,7 +9,11 @@ import {
   type ExportFormat,
   type ExportScope,
 } from "@/lib/export/formats";
-import { currentPreparedBy } from "@/lib/operator";
+import {
+  currentPreparedBy,
+  hasOperatorName,
+  requireOperatorName,
+} from "@/lib/operator";
 import { ActionMenuItem, ActionMenuLabel, ActionMenuSeparator } from "./action-menu";
 
 export function useExportReport(kind: "audit" | "plan", id: string) {
@@ -19,6 +24,7 @@ export function useExportReport(kind: "audit" | "plan", id: string) {
     setBusy(true);
     setError(null);
     try {
+      requireOperatorName();
       await task();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -52,6 +58,39 @@ export function ExportMenuItems({
   onExport: (format: ExportFormat, scope?: ExportScope) => void;
   onPdf: (scope?: ExportScope) => void;
 }) {
+  const router = useRouter();
+  const [named, setNamed] = useState(
+    () => typeof window !== "undefined" && hasOperatorName(),
+  );
+
+  useEffect(() => {
+    function sync() {
+      setNamed(hasOperatorName());
+    }
+    sync();
+    window.addEventListener("probe-operator", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("probe-operator", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  if (!named) {
+    return (
+      <>
+        {kind === "audit" ? <ActionMenuSeparator /> : null}
+        <ActionMenuLabel>Export report</ActionMenuLabel>
+        <ActionMenuItem
+          disabled={disabled}
+          onSelect={() => router.push("/settings")}
+        >
+          Add your name in Settings
+        </ActionMenuItem>
+      </>
+    );
+  }
+
   if (kind !== "audit") {
     return (
       <>
@@ -73,46 +112,47 @@ export function ExportMenuItems({
 
   return (
     <>
-      <ActionMenuLabel>Acceptance</ActionMenuLabel>
-      {EXPORT_FORMATS.map((format) => (
-        <ActionMenuItem
-          key={`acceptance-${format}`}
-          disabled={disabled}
-          onSelect={() => onExport(format, "acceptance")}
-        >
-          {EXPORT_META[format].label}
-        </ActionMenuItem>
-      ))}
-      <ActionMenuItem disabled={disabled} onSelect={() => onPdf("acceptance")}>
-        PDF
-      </ActionMenuItem>
       <ActionMenuSeparator />
-      <ActionMenuLabel>Full report</ActionMenuLabel>
+      <ActionMenuLabel>Export report</ActionMenuLabel>
       {EXPORT_FORMATS.map((format) => (
         <ActionMenuItem
           key={`full-${format}`}
           disabled={disabled}
           onSelect={() => onExport(format, "full")}
         >
-          {EXPORT_META[format].label}
+          Export {EXPORT_META[format].label}
         </ActionMenuItem>
       ))}
       <ActionMenuItem disabled={disabled} onSelect={() => onPdf("full")}>
-        PDF
+        Export PDF
+      </ActionMenuItem>
+      <ActionMenuSeparator />
+      <ActionMenuLabel>Acceptance steps only</ActionMenuLabel>
+      {EXPORT_FORMATS.map((format) => (
+        <ActionMenuItem
+          key={`acceptance-${format}`}
+          disabled={disabled}
+          onSelect={() => onExport(format, "acceptance")}
+        >
+          Steps as {EXPORT_META[format].label}
+        </ActionMenuItem>
+      ))}
+      <ActionMenuItem disabled={disabled} onSelect={() => onPdf("acceptance")}>
+        Steps as PDF
       </ActionMenuItem>
     </>
   );
 }
 
 /**
- * Prints `html` from a hidden iframe. Chromium names the saved PDF after the
- * top-level document title, not the frame's, so the app title is swapped for
- * `name` while the dialog is open and restored afterwards.
+ * Prints `html` from a hidden iframe. The file name lives on the report
+ * banner (right). The document title is cleared so Chromium's print header
+ * does not repeat it in the center.
  */
-function printHtml(html: string, name: string) {
+function printHtml(html: string, _name: string) {
   return new Promise<void>((resolve, reject) => {
     const previousTitle = document.title;
-    document.title = name;
+    document.title = "\u200B";
     const frame = document.createElement("iframe");
     frame.setAttribute("aria-hidden", "true");
     frame.style.position = "fixed";
@@ -133,12 +173,13 @@ function printHtml(html: string, name: string) {
     const cleanup = () => {
       win.removeEventListener("afterprint", cleanup);
       frame.remove();
-      if (document.title === name) document.title = previousTitle;
+      document.title = previousTitle;
     };
     win.addEventListener("afterprint", cleanup);
     doc.open();
     doc.write(html);
     doc.close();
+    doc.title = "\u200B";
     requestAnimationFrame(() => {
       try {
         win.focus();

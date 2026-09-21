@@ -410,42 +410,55 @@ async function clickTarget(page: Page, target: string) {
     }
   }
   const desk = await isDeskPage(page);
+  const names = clickNames(target);
+  // List/card names are often not buttons. Prefer a row match before spending
+  // the full timeout on toolbar links that will never contain this label.
+  if (await clickListedItem(page, names, 2_000)) return;
   const found = await firstVisible(
-    clickLocators(page, clickNames(target), desk, isSignInTarget(target)),
-    8000,
+    clickLocators(page, names, desk, isSignInTarget(target)),
+    6_000,
   );
   if (found) {
     await found.click({ timeout: 8000 });
     return;
   }
-  if (await clickListedItem(page, target)) return;
+  if (await clickListedItem(page, names, 10_000)) return;
   throw new Error(await missingControl("click", target, page));
 }
 
-/** Table / list rows are not buttons. Click the cell, the row, or View in that row. */
-async function clickListedItem(page: Page, target: string) {
+/**
+ * Table cells, cards, and list rows are not buttons. Match the visible name
+ * even when the cell also shows a status or amount, then click that row.
+ */
+async function clickListedItem(page: Page, names: string[], timeout: number) {
   const started = Date.now();
-  while (Date.now() - started < 8000) {
-    for (const name of clickNames(target)) {
+  while (Date.now() - started < timeout) {
+    for (const name of names) {
       if (await clickTextOnce(page, name)) return true;
     }
-    await sleep(200);
+    if (await clickNamedRow(page, names)) return true;
+    await sleep(250);
   }
   return false;
 }
 
 async function clickTextOnce(page: Page, name: string) {
   const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, "i");
+  const contains = new RegExp(escapeRegExp(name), "i");
   const cells = page
     .locator("td, th, [role='cell'], [role='gridcell'], [role='rowheader']")
     .filter({ hasText: exact })
     .filter({ visible: true });
-  if ((await cells.count()) > 0) {
-    const cell = cells.first();
-    const row = await rowAround(cell);
-    await cell.scrollIntoViewIfNeeded().catch(() => undefined);
+  const looseCells = page
+    .locator("td, th, [role='cell'], [role='gridcell'], [role='rowheader']")
+    .filter({ hasText: contains })
+    .filter({ visible: true });
+  const hit = (await cells.count()) > 0 ? cells.first() : (await looseCells.count()) > 0 ? looseCells.first() : null;
+  if (hit) {
+    const row = await rowAround(hit);
+    await hit.scrollIntoViewIfNeeded().catch(() => undefined);
     try {
-      await cell.click({ timeout: 4000 });
+      await hit.click({ timeout: 4000 });
       return true;
     } catch {
       if (row) {
@@ -472,6 +485,62 @@ async function clickTextOnce(page: Page, name: string) {
     return true;
   }
   return false;
+}
+
+/** Cards / custom lists: smallest visible node whose text or href contains the name. */
+async function clickNamedRow(page: Page, names: string[]) {
+  const found = await page
+    .evaluate((needles) => {
+      const fold = (value: string) =>
+        value
+          .normalize("NFKC")
+          .replace(/[“”"']/g, "")
+          .replace(/[.,]/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+      const wants = needles.map(fold).filter((item) => item.length > 1);
+      document
+        .querySelectorAll("[data-probe-click]")
+        .forEach((el) => el.removeAttribute("data-probe-click"));
+      if (!wants.length) return false;
+      const hasName = (text: string) => wants.some((want) => fold(text).includes(want));
+      let best: HTMLElement | null = null;
+      let bestLen = Infinity;
+      for (const node of document.querySelectorAll<HTMLElement>("body *")) {
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const label = `${node.innerText || ""} ${node.getAttribute("aria-label") || ""}`;
+        if (!hasName(label) || label.length > 280) continue;
+        if (label.length < bestLen) {
+          best = node;
+          bestLen = label.length;
+        }
+      }
+      if (!best) {
+        for (const link of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+          const href = decodeURIComponent(link.getAttribute("href") || "").replace(/\+/g, " ");
+          if (!hasName(href)) continue;
+          const rect = link.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          best = link;
+          break;
+        }
+      }
+      if (!best) return false;
+      const host =
+        best.closest<HTMLElement>(
+          "a, button, [role='link'], [role='button'], [role='row'], tr, [role='listitem'], li, .list-row, .list-item",
+        ) ?? best;
+      host.setAttribute("data-probe-click", "1");
+      return true;
+    }, names)
+    .catch(() => false);
+  if (!found) return false;
+  const row = page.locator('[data-probe-click="1"]').first();
+  await row.scrollIntoViewIfNeeded().catch(() => undefined);
+  await row.click({ timeout: 4000 });
+  return true;
 }
 
 async function rowAround(cell: Locator) {
@@ -701,8 +770,15 @@ async function locateSee(
   if (value !== undefined) {
     return locateLabeledValue(page, names, value);
   }
+  const overdueLimit = parseOverdueUnderDays(names[0] ?? "");
+  if (overdueLimit !== null) {
+    const overdue = await locateOverdueUnderDays(page, overdueLimit);
+    if (overdue) return overdue;
+  }
   const landmark = await firstMatch(seeLandmarks(page, names), true);
   if (landmark) return landmark;
+  const phrase = await locateVisiblePhrase(page, names[0] ?? "");
+  if (phrase) return phrase;
   return locateByShownValue(page, names);
 }
 
@@ -822,6 +898,109 @@ function seeLandmarks(page: Page, names: string[]) {
       page.locator("body").filter({ hasText: loose }),
     ];
   });
+}
+
+/** Bare `see` on a multi-word phrase: match visible copy even when Playwright splits nodes. */
+async function locateVisiblePhrase(page: Page, phrase: string) {
+  if (!phrase.includes(" ") || phrase.length < 4) return null;
+  const found = await page
+    .evaluate((needle) => {
+      const fold = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+      const want = fold(needle);
+      document
+        .querySelectorAll("[data-probe-see]")
+        .forEach((el) => el.removeAttribute("data-probe-see"));
+      const words = want.split(" ").filter(Boolean);
+      const loose = new RegExp(
+        words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"),
+        "i",
+      );
+      let best: Element | null = null;
+      let bestLen = Infinity;
+      for (const el of document.querySelectorAll("body *")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const text = fold((el as HTMLElement).innerText || "");
+        if (!text || text.length > 400) continue;
+        if (text.includes(want) || loose.test(text)) {
+          if (text.length < bestLen) {
+            best = el;
+            bestLen = text.length;
+          }
+        }
+      }
+      const body = fold(document.body.innerText || "");
+      if (!best && (body.includes(want) || loose.test(body))) {
+        best = document.body;
+      }
+      if (!best) return false;
+      best.setAttribute("data-probe-see", "1");
+      return true;
+    }, phrase)
+    .catch(() => false);
+  if (!found) return null;
+  return page.locator('[data-probe-see="1"]').first();
+}
+
+function parseOverdueUnderDays(target: string) {
+  const match = normalizeName(target).match(/^overdue under (\d+) days?$/);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * `see overdue under 30 days` passes when the page shows an overdue count within
+ * the limit (e.g. "6d overdue", "Oldest overdue: 6 days"), not only the literal phrase.
+ */
+async function locateOverdueUnderDays(page: Page, maxDays: number) {
+  const found = await page
+    .evaluate((limit) => {
+      const fold = (value: string) =>
+        value.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+      document
+        .querySelectorAll("[data-probe-see]")
+        .forEach((el) => el.removeAttribute("data-probe-see"));
+      const patterns = [
+        /(\d+)\s*d\s*overdue/gi,
+        /oldest overdue[^0-9]{0,24}(\d+)\s*days?/gi,
+        /(\d+)\s*days?\s*overdue/gi,
+        /overdue[^0-9]{0,24}(\d+)\s*days?/gi,
+        /(\d+)\s*days?\s*(?:past\s+)?due/gi,
+      ];
+      const matchesLimit = (text: string) => {
+        const hay = fold(text);
+        if (!hay) return false;
+        for (const pattern of patterns) {
+          pattern.lastIndex = 0;
+          for (const match of hay.matchAll(pattern)) {
+            const days = Number(match[1]);
+            if (days > 0 && days <= limit) return true;
+          }
+        }
+        return false;
+      };
+      const bodyText = document.body.innerText || "";
+      if (matchesLimit(bodyText)) {
+        let best: Element | null = null;
+        let bestLen = Infinity;
+        for (const el of document.querySelectorAll("body *")) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const text = (el as HTMLElement).innerText || "";
+          if (!text || text.length > 320) continue;
+          if (!matchesLimit(text)) continue;
+          if (text.length < bestLen) {
+            best = el;
+            bestLen = text.length;
+          }
+        }
+        (best ?? document.body).setAttribute("data-probe-see", "1");
+        return true;
+      }
+      return false;
+    }, maxDays)
+    .catch(() => false);
+  if (!found) return null;
+  return page.locator('[data-probe-see="1"]').first();
 }
 
 /** Smallest visible node that contains both the label and the expected value. */
@@ -1565,13 +1744,14 @@ async function missingControl(
         }
       } else {
         const nodes = document.querySelectorAll<HTMLElement>(
-          "a, button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], [data-label], .nav-link, .primary-action, .page-actions button, td, [role='cell'], [role='gridcell']",
+          "a, button, [role='button'], [role='link'], [role='menuitem'], [role='tab'], [data-label], .nav-link, .primary-action, .page-actions button, td, [role='cell'], [role='gridcell'], [role='row'], tr, [role='listitem'], .list-row, .list-item",
         );
         for (const el of nodes) {
           const rect = el.getBoundingClientRect();
           if (!(rect.width > 0 && rect.height > 0)) continue;
+          const text = (el.innerText || "").replace(/\s+/g, " ").trim();
           rows.push([
-            el.innerText,
+            text.length > 80 ? text.slice(0, 80) : text,
             el.getAttribute("aria-label"),
             el.getAttribute("data-label"),
           ]);
@@ -1587,7 +1767,7 @@ async function missingControl(
           (row) =>
             row
               .map((value) => (value || "").replace(/\s+/g, " ").trim())
-              .find((value) => value && value.length < 48) ?? "",
+              .find((value) => value && value.length > 0 && value.length < 80) ?? "",
         )
         .filter(Boolean),
     ),
@@ -1600,11 +1780,13 @@ async function missingControl(
   const loginField = /email|password|username|user|id number/i.test(target);
   const hint =
     action === "click"
-      ? `No control or table row named “${target}” on this page. Quote the name if it has a comma or period (click "Chevalier School, Inc."), or goto its URL.`
+      ? `No control or list row named “${target}” on this page. Quote the name if it has a comma or period (click "Chevalier School, Inc."), wait for the list to load, or goto its customer URL.`
       : onLogin && !loginField
         ? `Still on the login page. Finish sign-in (add pause if there is OTP), then goto the settings page before ${action} ${target}.`
-        : action === "see"
-          ? `No field or visible text matching “${target}”. Quote the sentence if it has spaces (see "1 invoice overdue under 30 days"), or see <label> is <value> for a stat or table cell.`
+        : action === "see" && parseOverdueUnderDays(target) !== null
+          ? `No overdue count ≤ ${parseOverdueUnderDays(target)} days on this page (looked for patterns like "6d overdue", "Oldest overdue: 6 days"). Use see Oldest overdue is <n> days for an exact stat, or wait longer if the page is still loading.`
+          : action === "see"
+            ? `No field or visible text matching “${target}”. Quote the sentence if it has spaces (see "1 invoice overdue under 30 days"), or see <label> is <value> for a stat or table cell.`
           : action === "remember"
             ? `No field named “${target}” on this page. Use one of the names above, quoted if it has spaces (remember "Field Name" as name), or remember url / remember title.`
             : action === "upload"

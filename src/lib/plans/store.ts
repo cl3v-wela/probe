@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { summarizePlan, type PlanSummary } from "../backend/types";
-import { pageResult, type PageResult } from "../paging";
+import type { PageResult } from "../paging";
 import type { DesktopPlan } from "./types";
 import { dataRoot } from "../data-dir";
 
@@ -18,6 +17,8 @@ export async function deletePlan(id: string): Promise<void> {
   await unlink(planFile(id));
   const { unassignItem } = await import("@/lib/folders/store");
   await unassignItem("plans", id);
+  const { removePlanIndex } = await import("./index");
+  await removePlanIndex(id);
 }
 
 export async function renamePlan(id: string, appName: string): Promise<DesktopPlan> {
@@ -32,7 +33,9 @@ export async function renamePlan(id: string, appName: string): Promise<DesktopPl
 
 export async function savePlan(plan: DesktopPlan) {
   await mkdir(ROOT, { recursive: true });
-  await writeFile(planFile(plan.id), JSON.stringify(plan, null, 2), "utf8");
+  await writeFile(planFile(plan.id), JSON.stringify(plan), "utf8");
+  const { upsertPlanIndex } = await import("./index");
+  await upsertPlanIndex(plan);
 }
 
 export async function getPlan(id: string): Promise<DesktopPlan | null> {
@@ -64,8 +67,6 @@ export async function listPlanSummariesPage(
   offset: number,
   limit: number,
 ): Promise<PageResult<PlanSummary>> {
-  const sorted = (await listPlans())
-    .map(summarizePlan)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return pageResult(sorted, offset, limit);
+  const { listPlanSummariesFromIndex } = await import("./index");
+  return listPlanSummariesFromIndex(offset, limit);
 }

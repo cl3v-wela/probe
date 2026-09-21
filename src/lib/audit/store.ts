@@ -9,10 +9,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { pinnedFirst, summarizeAudit, type AuditSummary } from "../backend/types";
-import { pageResult, type PageResult } from "../paging";
-import type { Audit, CreateAuditInput, UpdateAuditInput } from "./types";
+import type { AuditSummary } from "../backend/types";
+import type { PageResult } from "../paging";
+import type {
+  Audit,
+  AuditLiveSnapshot,
+  CreateAuditInput,
+  UpdateAuditInput,
+} from "./types";
 import { cleanDescription } from "./types";
+import { auditRunKey } from "./run-key";
 import { appLabel, tryParseAppTarget } from "./app-target";
 import { dataRoot } from "../data-dir";
 import { parseScript, redactScript } from "./script-lang";
@@ -55,11 +61,18 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
     findings: [],
     pages: [],
     tests: [],
+    runKey: auditRunKey({
+      targetUrl: input.targetUrl,
+      script: rawScript ? redactScript(rawScript) : undefined,
+    }),
   };
+  if (input.sourceAuditId) audit.sourceAuditId = input.sourceAuditId;
   await saveAudit(audit);
   if (rawScript) {
     await writeFile(rawStepsFile(id), rawScript, "utf8");
   }
+  const { upsertAuditIndex } = await import("./index");
+  await upsertAuditIndex(audit);
   return audit;
 }
 
@@ -225,6 +238,8 @@ export async function deleteAudit(id: string): Promise<void> {
   await rm(auditDir(id), { recursive: true, force: true });
   const { unassignItem } = await import("@/lib/folders/store");
   await unassignItem("audits", id);
+  const { removeAuditIndex } = await import("./index");
+  await removeAuditIndex(id);
 }
 
 function isSafeId(id: string) {
@@ -253,6 +268,8 @@ export async function favoriteAudit(id: string, favorite: boolean): Promise<Audi
     await unlink(favoriteFile(id)).catch(() => undefined);
     delete audit.favorite;
   }
+  const { setAuditIndexFavorite } = await import("./index");
+  await setAuditIndexFavorite(id, favorite);
   return audit;
 }
 
@@ -282,6 +299,10 @@ export async function updateAudit(
   audit.targetUrl = targetUrl;
   audit.headed = input.headed;
   audit.script = raw.trim() ? redactScript(raw) : undefined;
+  audit.runKey = auditRunKey({
+    targetUrl: audit.targetUrl,
+    script: audit.script,
+  });
   await saveAudit(audit);
   if (raw.trim()) {
     await writeFile(rawStepsFile(id), raw, "utf8");
@@ -303,7 +324,7 @@ export async function saveAudit(audit: Audit): Promise<void> {
   const dir = auditDir(audit.id);
   await mkdir(dir, { recursive: true });
   const dest = auditFile(audit.id);
-  const body = JSON.stringify(audit, null, 2);
+  const body = JSON.stringify(audit);
   const tmp = `${dest}.${process.pid}.tmp`;
   await writeFile(tmp, body, "utf8");
   try {
@@ -311,6 +332,14 @@ export async function saveAudit(audit: Audit): Promise<void> {
   } catch {
     await writeFile(dest, body, "utf8");
     await unlink(tmp).catch(() => undefined);
+  }
+  if (
+    audit.status !== "queued" &&
+    audit.status !== "running" &&
+    audit.status !== "waiting"
+  ) {
+    const { upsertAuditIndex } = await import("./index");
+    await upsertAuditIndex(audit).catch(() => undefined);
   }
 }
 
@@ -363,8 +392,34 @@ export async function listAuditSummariesPage(
   offset: number,
   limit: number,
 ): Promise<PageResult<AuditSummary>> {
-  const sorted = pinnedFirst((await listAudits()).map(summarizeAudit));
-  return pageResult(sorted, offset, limit);
+  const { listAuditSummariesFromIndex } = await import("./index");
+  return listAuditSummariesFromIndex(offset, limit);
+}
+
+export function toLiveSnapshot(audit: Audit): AuditLiveSnapshot {
+  return {
+    id: audit.id,
+    status: audit.status,
+    progress: audit.progress,
+    currentUrl: audit.currentUrl,
+    liveUrl: audit.liveUrl,
+    updatedAt: audit.updatedAt,
+    criteria: audit.criteria,
+    error: audit.error,
+    targetUrl: audit.targetUrl,
+    label: audit.label,
+    script: audit.script,
+    headed: audit.headed,
+  };
+}
+
+export function mergeLiveSnapshot(audit: Audit, live: AuditLiveSnapshot): Audit {
+  return { ...audit, ...live };
+}
+
+export async function getAuditLive(id: string): Promise<AuditLiveSnapshot | null> {
+  const audit = await getAudit(id);
+  return audit ? toLiveSnapshot(audit) : null;
 }
 
 export function isSafeScreenshotName(filename: string) {

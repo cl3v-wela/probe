@@ -1,0 +1,40 @@
+# Example: gate pull requests with Probe.
+# Copy to probe-inspect.yml and set STAGING_URL (repo variable or secret).
+name: Probe inspect
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run crawler:build
+
+      - name: Inspect staging
+        env:
+          PROBE_DATA_DIR: /tmp/probe-ci
+          STAGING_URL: ${{ vars.STAGING_URL }}
+        run: |
+          npm run inspect -- \
+            --url "${STAGING_URL}" \
+            --label "PR ${{ github.event.pull_request.number || 'manual' }}" \
+            --fail-on caution \
+            --output probe-report.json \
+            --format json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-report
+          path: probe-report.json

@@ -1,4 +1,5 @@
-import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
+import { thumbScreenshotName } from "@/lib/audit/screenshot-names";
+import type { Audit, AuditLiveSnapshot, UpdateAuditInput } from "@/lib/audit/types";
 import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
 import { readOperatorName } from "@/lib/operator";
@@ -109,6 +110,7 @@ export function createWebBackend(): ProbeBackend {
       }).then((r) => readJson<PageResult<AuditSummary>>(r));
     },
     getAudit: (id) => getOrNull<Audit>(`/api/audits/${id}`),
+    getAuditLive: (id) => getOrNull<AuditLiveSnapshot>(`/api/audits/${id}/live`),
     startAudit: (input: StartAuditInput) =>
       postJson<Audit>("/api/audits", input),
     continueAudit: (id) =>
@@ -120,6 +122,14 @@ export function createWebBackend(): ProbeBackend {
         () => undefined,
       ),
     rerunAudit: (id) => postJson<Audit>(`/api/audits/${id}/rerun`, {}),
+    setBaseline: (id) =>
+      postJson<{ runKey: string }>(`/api/audits/${id}/baseline`, {}),
+    resolveCompareAuditId: (id) =>
+      fetch(`/api/audits/${id}/compare`, { cache: "no-store" }).then((response) =>
+        readJson<{ compareId: string | null }>(response).then(
+          (body) => body.compareId,
+        ),
+      ),
     renameAudit: (id, label) =>
       fetch(`/api/audits/${id}`, {
         method: "PATCH",
@@ -191,17 +201,21 @@ export function createWebBackend(): ProbeBackend {
       }).then((response) =>
         readJson<FolderLibrary>(response).then(() => undefined),
       ),
-    screenshotSrc: (auditId, filename) =>
-      `/api/audits/${auditId}/files/${filename}`,
+    screenshotSrc: (auditId, filename, thumb) =>
+      `/api/audits/${auditId}/files/${thumb ? thumbScreenshotName(filename) : filename}`,
     async readScreenshot(auditId, filename) {
       const response = await fetch(`/api/audits/${auditId}/files/${filename}`);
       if (!response.ok) return null;
       return blobToDataUri(await response.blob());
     },
     async exportReport(kind, id, format, scope = "full") {
+      const name = readOperatorName();
+      if (!name) {
+        throw new Error("Add your name in Settings before exporting a report.");
+      }
       const anchor = document.createElement("a");
       const scopeQuery = kind === "audit" ? `&scope=${scope}` : "";
-      const by = encodeURIComponent(readOperatorName());
+      const by = encodeURIComponent(name);
       anchor.href = `/api/${kind}s/${id}/markdown?format=${format}${scopeQuery}&by=${by}`;
       anchor.download = "";
       anchor.rel = "noopener";

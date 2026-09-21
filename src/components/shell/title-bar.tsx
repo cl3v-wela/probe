@@ -48,7 +48,7 @@ export function TitleBar() {
       }`}
     >
       <div className="pointer-events-none flex h-full items-center gap-2">
-        <ProbeMark className="size-4 rounded-[3px]" />
+        <ProbeMark className="size-4" />
         <span className="text-xs font-medium tracking-tight text-[var(--chrome-ink)]/80">
           Probe
         </span>

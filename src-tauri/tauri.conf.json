@@ -12,6 +12,22 @@
   "app": {
     "windows": [
       {
+        "label": "splash",
+        "title": "Probe",
+        "url": "/splash.html",
+        "width": 360,
+        "height": 220,
+        "center": true,
+        "decorations": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "skipTaskbar": true,
+        "shadow": true,
+        "backgroundColor": "#f6f6f4"
+      },
+      {
         "label": "main",
         "title": "Probe",
         "width": 1240,
@@ -20,6 +36,7 @@
         "minHeight": 600,
         "center": true,
         "decorations": false,
+        "visible": false,
         "shadow": true,
         "backgroundColor": "#f6f6f4"
       }

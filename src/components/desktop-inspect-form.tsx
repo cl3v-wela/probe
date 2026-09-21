@@ -13,11 +13,7 @@ import {
 } from "./probe-form";
 import { StepLegend } from "./step-legend";
 
-const SCRIPT_HINT = `click Sign in
-fill Email you@company.com
-upload Attachment C:\\docs\\invoice.pdf
-see Dashboard
-pause`;
+const SCRIPT_HINT = `click "Open in ERP"`
 
 export function DesktopInspectForm() {
   const router = useRouter();
@@ -73,7 +69,7 @@ export function DesktopInspectForm() {
   return (
     <ProbeFormPanel
       title="Inspect an app"
-      description="Drive Electron apps and Chromium / WebView2 / Tauri windows with the same script language as a web inspection. Native Win32 without a webview is not supported yet."
+      description="Probe closes a running copy so it can attach, then launches the app. Drive Electron, WebView2, and Tauri windows with the same script language as a web inspection. Native Win32 without a webview is not supported yet."
     >
       <form onSubmit={inspect}>
         <ProbeFormSection

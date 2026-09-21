@@ -18,20 +18,18 @@ import { ProbeMark } from "@/components/shell/probe-mark";
 import { useToast } from "@/components/shell/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useInfiniteScrollSentinel } from "@/components/use-paged-list";
+import { useProbeRecords } from "@/components/shell/probe-records";
 import {
   backend,
   IS_TAURI,
   type AuditSummary,
   type Folder,
-  type FolderLibrary,
   type PlanSummary,
 } from "@/lib/backend";
-import { DEFAULT_PAGE_SIZE } from "@/lib/paging";
 import { foldersForKind, groupByFolder } from "@/lib/folders/types";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const POLL_MS = 4000;
 const COLLAPSED_KEY = "probe-folder-collapsed";
 
 const navItem =
@@ -41,76 +39,25 @@ export function Sidebar() {
   const pathname = usePathname();
   const params = useSearchParams();
   const activeId = params.get("id");
-  const route = `${pathname}?${params.toString()}`;
 
-  const [audits, setAudits] = useState<AuditSummary[]>([]);
-  const [plans, setPlans] = useState<PlanSummary[]>([]);
-  const [auditHasMore, setAuditHasMore] = useState(false);
-  const [planHasMore, setPlanHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const auditsRef = useRef(audits);
-  const plansRef = useRef(plans);
-  auditsRef.current = audits;
-  plansRef.current = plans;
-  const [library, setLibrary] = useState<FolderLibrary>({
-    folders: [],
-    assignments: { audits: {}, plans: {} },
-  });
-  // Until the first load lands, show placeholders instead of "None yet".
-  const [loaded, setLoaded] = useState(false);
+  const {
+    audits,
+    plans,
+    library,
+    auditHasMore,
+    planHasMore,
+    auditsLoaded: loaded,
+    loadingMore,
+    loadMoreAudits,
+    loadMorePlans,
+    setLibrary,
+  } = useProbeRecords();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
   const [rename, setRename] = useState<Folder | null>(null);
   const [remove, setRemove] = useState<Folder | null>(null);
   const [folderBusy, setFolderBusy] = useState(false);
   const toast = useToast();
-
-  // The shell never remounts, so refresh whenever the route changes (a new
-  // inspection or playbook always lands on its own URL) and keep polling
-  // while a crawl is still running.
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    async function load() {
-      const auditLimit = Math.max(auditsRef.current.length, DEFAULT_PAGE_SIZE);
-      const planLimit = Math.max(plansRef.current.length, DEFAULT_PAGE_SIZE);
-      const [a, p, f] = await Promise.all([
-        backend().listAuditsPage({ offset: 0, limit: auditLimit }).catch(() => null),
-        backend().listPlansPage({ offset: 0, limit: planLimit }).catch(() => null),
-        backend().listFolders().catch(() => null),
-      ]);
-      if (cancelled) return;
-      if (a) {
-        setAudits(a.items);
-        setAuditHasMore(a.hasMore);
-      }
-      if (p) {
-        setPlans(p.items);
-        setPlanHasMore(p.hasMore);
-      }
-      if (f) setLibrary(f);
-      setLoaded(true);
-      const busy = a?.items.some(
-        (audit) =>
-          audit.status === "queued" ||
-          audit.status === "running" ||
-          audit.status === "waiting",
-      );
-      if (busy) timer = setTimeout(load, POLL_MS);
-    }
-
-    void load();
-    function refresh() {
-      void load();
-    }
-    window.addEventListener("probe-records", refresh);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      window.removeEventListener("probe-records", refresh);
-    };
-  }, [route]);
 
   useEffect(() => {
     setCollapsed(readCollapsed());
@@ -122,27 +69,8 @@ export function Sidebar() {
   const sidebarHasMore = auditHasMore || planHasMore;
 
   async function loadMoreSidebar() {
-    if (loadingMore || !sidebarHasMore) return;
-    setLoadingMore(true);
-    try {
-      if (auditHasMore) {
-        const page = await backend().listAuditsPage({
-          offset: auditsRef.current.length,
-          limit: DEFAULT_PAGE_SIZE,
-        });
-        setAudits((current) => [...current, ...page.items]);
-        setAuditHasMore(page.hasMore);
-      } else if (planHasMore) {
-        const page = await backend().listPlansPage({
-          offset: plansRef.current.length,
-          limit: DEFAULT_PAGE_SIZE,
-        });
-        setPlans((current) => [...current, ...page.items]);
-        setPlanHasMore(page.hasMore);
-      }
-    } finally {
-      setLoadingMore(false);
-    }
+    if (auditHasMore) await loadMoreAudits();
+    else if (planHasMore) await loadMorePlans();
   }
 
   const sidebarSentinel = useInfiniteScrollSentinel(
@@ -154,7 +82,7 @@ export function Sidebar() {
     <aside className="probe-chrome probe-sidebar relative z-10 flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       {IS_TAURI ? null : (
         <div className="flex h-9 items-center gap-2 border-b border-sidebar-border px-2.5">
-          <ProbeMark className="size-4 rounded-[3px]" />
+          <ProbeMark className="size-4" />
           <span className="text-xs font-medium tracking-tight">Probe</span>
         </div>
       )}

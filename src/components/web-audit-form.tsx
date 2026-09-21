@@ -10,6 +10,7 @@ import {
   InspectionFormError,
   InspectionScriptSection,
 } from "./inspection-script-section";
+import { BrowseRecipesDialog, useRecipeLibrary } from "./recipe-library";
 import {
   ProbeCheckboxOption,
   ProbeField,
@@ -63,7 +64,9 @@ function Form({ initialError }: { initialError?: string }) {
   const [error, setError] = useState<string | undefined>(initialError);
   const [busy, setBusy] = useState<"url" | "draft" | null>(null);
   const [ready, setReady] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const drafting = useDraftPhases();
+  const library = useRecipeLibrary();
 
   useEffect(() => {
     const draft = loadAuditForm();
@@ -232,11 +235,17 @@ function Form({ initialError }: { initialError?: string }) {
           drafting={drafting.phases}
           draftingBusy={busy === "draft"}
           onDraft={() => void draft()}
+          onBrowseLibrary={library.available ? () => setLibraryOpen(true) : undefined}
           disabled={disabled}
         />
 
         {error ? <InspectionFormError>{error}</InspectionFormError> : null}
       </form>
+      <BrowseRecipesDialog
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        onUse={setScript}
+      />
     </ProbeFormPanel>
   );
 }

@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AuditScreenshot, AuditScreenshotFrame } from "@/components/audit-screenshot";
+import { CompareSummaryStrip, CompareView } from "@/components/audit-compare";
 import type {
   AcceptanceCriterion,
   Audit,
@@ -9,6 +12,7 @@ import type {
   ReleaseCall,
   Severity,
 } from "@/lib/audit/types";
+import type { AuditDiff } from "@/lib/audit/diff";
 import { backend, IS_TAURI } from "@/lib/backend";
 import { formatDate, formatShotTime, releaseCopy } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -28,7 +32,7 @@ const CALL_INK: Record<ReleaseCall, string> = {
   ship: "text-emerald-600",
 };
 
-type Tab = "criteria" | "findings" | "pages" | "tests";
+type Tab = "criteria" | "findings" | "compare" | "pages" | "tests";
 
 const RESULT_INK: Record<CriterionResult, string> = {
   pass: "text-emerald-600",
@@ -38,7 +42,13 @@ const RESULT_INK: Record<CriterionResult, string> = {
   running: "text-[var(--seal)]",
 };
 
-export function AuditReport({ audit }: { audit: Audit }) {
+export function AuditReport({
+  audit,
+  diff,
+}: {
+  audit: Audit;
+  diff?: AuditDiff | null;
+}) {
   const criteria = audit.criteria ?? [];
   const showPages = !criteria.some((item) => item.screenshot);
   const [tab, setTab] = useState<Tab>(criteria.length ? "criteria" : "findings");
@@ -123,9 +133,9 @@ export function AuditReport({ audit }: { audit: Audit }) {
   const call = audit.releaseCall ?? "caution";
   const { urgent, next } = summaryBits(audit.summary);
   const passed = criteria.filter((item) => item.result === "pass").length;
-
   return (
     <div className="flex min-h-full flex-col">
+      {diff ? <CompareSummaryStrip diff={diff} /> : null}
       {audit.status === "stopped" ? (
         <p className="border-b border-[var(--rule)] px-3 py-1.5 text-[12px] text-muted-foreground">
           Stopped early. This is what Probe had so far.
@@ -228,6 +238,11 @@ export function AuditReport({ audit }: { audit: Audit }) {
             Findings ({visible.length}
             {severity ? `/${audit.findings.length}` : ""})
           </TabButton>
+          {diff ? (
+            <TabButton current={tab} id="compare" onSelect={setTab}>
+              Compare
+            </TabButton>
+          ) : null}
           {showPages ? (
             <TabButton current={tab} id="pages" onSelect={setTab}>
               Pages ({audit.pages.length})
@@ -241,6 +256,7 @@ export function AuditReport({ audit }: { audit: Audit }) {
 
       {tab === "criteria" ? <CriteriaView audit={audit} /> : null}
       {tab === "findings" ? <FindingsTable findings={visible} /> : null}
+      {tab === "compare" && diff ? <CompareView diff={diff} /> : null}
       {tab === "pages" ? <PagesTable audit={audit} /> : null}
       {tab === "tests" ? <TestsTable tests={audit.tests} /> : null}
     </div>
@@ -877,15 +893,13 @@ function StepTimeline({
                   onClick={() => onOpenShot(item.id)}
                   className="mt-1.5 block w-full"
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <span className="relative block">
-                    <img
-                      src={backend().screenshotSrc(audit.id, item.screenshot)}
-                      alt=""
-                      className="w-full rounded-[2px] border border-[var(--rule)] object-cover object-top"
+                    <AuditScreenshotFrame
+                      auditId={audit.id}
+                      filename={item.screenshot}
                     />
                     {item.screenshotAt ? (
-                      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 to-transparent px-1.5 pb-1 pt-3 text-center text-[11px] text-white">
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 to-transparent px-1.5 pb-1 pt-3 text-center text-[11px] text-white">
                         {formatShotTime(item.screenshotAt)}
                       </span>
                     ) : null}
@@ -1067,10 +1081,9 @@ function PagesTable({ audit }: { audit: Audit }) {
           <tr key={page.url}>
             <td>
               {page.screenshotDesktop ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={backend().screenshotSrc(audit.id, page.screenshotDesktop)}
-                  alt=""
+                <AuditScreenshot
+                  auditId={audit.id}
+                  filename={page.screenshotDesktop}
                   className="h-12 w-20 rounded-[2px] border border-[var(--rule)] object-cover object-top"
                 />
               ) : (
@@ -1146,10 +1159,17 @@ function ShotLightbox({
     active?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }, [index]);
 
+  useEffect(() => {
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, []);
+
   if (!current) return null;
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/92"
+      className="fixed inset-0 z-[200] bg-black/92"
       role="dialog"
       aria-modal="true"
       aria-label={current.label}
@@ -1228,12 +1248,19 @@ function ShotLightbox({
               )}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={item.src} alt="" className="size-full object-cover object-top" />
+              <img
+                src={item.src}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="size-full object-cover object-top"
+              />
             </button>
           ))}
         </div>
       ) : null}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

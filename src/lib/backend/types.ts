@@ -4,6 +4,7 @@ import type {
   ReleaseCall,
   UpdateAuditInput,
 } from "@/lib/audit/types";
+import type { AuditLiveSnapshot } from "@/lib/audit/types";
 import type { ExportFormat, ExportScope } from "@/lib/export/formats";
 import type { DraftPhaseListener } from "@/lib/ai/draft";
 import type {
@@ -70,10 +71,13 @@ export interface ProbeBackend {
   readonly kind: "web" | "tauri";
   listAuditsPage(params?: PageParams): Promise<PageResult<AuditSummary>>;
   getAudit(id: string): Promise<Audit | null>;
+  getAuditLive(id: string): Promise<AuditLiveSnapshot | null>;
   startAudit(input: StartAuditInput): Promise<Audit>;
   continueAudit(id: string): Promise<void>;
   stopAudit(id: string): Promise<void>;
   rerunAudit(id: string): Promise<Audit>;
+  setBaseline(id: string): Promise<{ runKey: string }>;
+  resolveCompareAuditId(id: string): Promise<string | null>;
   renameAudit(id: string, label: string): Promise<Audit>;
   favoriteAudit(id: string, favorite: boolean): Promise<Audit>;
   updateAudit(id: string, input: UpdateAuditInput): Promise<Audit>;
@@ -95,8 +99,8 @@ export interface ProbeBackend {
     itemId: string,
     folderId: string | null,
   ): Promise<void>;
-  /** A URL the webview can load for a stored screenshot. */
-  screenshotSrc(auditId: string, filename: string): string;
+  /** A URL the webview can load for a stored screenshot. Pass `thumb` for the small variant. */
+  screenshotSrc(auditId: string, filename: string, thumb?: boolean): string;
   /** PNG as a data URI for embedding in an HTML/PDF report. */
   readScreenshot(auditId: string, filename: string): Promise<string | null>;
   /** Hands a report file to the user (download or save dialog). */

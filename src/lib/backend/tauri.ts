@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { thumbScreenshotName } from "@/lib/audit/screenshot-names";
 import type { Audit, UpdateAuditInput } from "@/lib/audit/types";
 import { redactScript } from "@/lib/audit/script-lang";
 import {
@@ -12,7 +13,7 @@ import {
 import { generateDesktopPlan } from "@/lib/plans/generator";
 import { planFileName, renderPlanExport } from "@/lib/plans/report";
 import { EXPORT_META, type ExportFormat } from "@/lib/export/formats";
-import { currentPreparedBy } from "@/lib/operator";
+import { currentPreparedBy, readOperatorName } from "@/lib/operator";
 import { isKind, isPlatform } from "@/lib/plans/options";
 import type { Folder, FolderKind, FolderLibrary } from "@/lib/folders/types";
 import type { CreatePlanInput, DesktopPlan } from "@/lib/plans/types";
@@ -74,6 +75,12 @@ export function createTauriBackend(): ProbeBackend {
       await auditsDirReady;
       return invoke<Audit | null>("get_audit", { id });
     },
+    getAuditLive(id) {
+      return invoke<import("@/lib/audit/types").AuditLiveSnapshot | null>(
+        "get_audit_live",
+        { id },
+      );
+    },
     startAudit(input: StartAuditInput) {
       return invoke<Audit>("start_audit", { input });
     },
@@ -85,6 +92,12 @@ export function createTauriBackend(): ProbeBackend {
     },
     rerunAudit(id) {
       return invoke<Audit>("rerun_audit", { id });
+    },
+    setBaseline(id) {
+      return invoke<{ runKey: string }>("set_baseline", { id });
+    },
+    resolveCompareAuditId(id) {
+      return invoke<string | null>("resolve_compare_audit_id", { id });
     },
     renameAudit(id, label) {
       return invoke<Audit>("rename_audit", { id, label });
@@ -160,12 +173,16 @@ export function createTauriBackend(): ProbeBackend {
         () => undefined,
       );
     },
-    screenshotSrc(auditId, filename) {
+    screenshotSrc(auditId, filename, thumb) {
       if (!auditsDir) return "";
-      return convertFileSrc(`${auditsDir}/${auditId}/${filename}`);
+      const name = thumb ? thumbScreenshotName(filename) : filename;
+      return convertFileSrc(`${auditsDir}/${auditId}/${name}`);
     },
     readScreenshot,
     async exportReport(kind, id, format, scope = "full") {
+      if (!readOperatorName()) {
+        throw new Error("Add your name in Settings before exporting a report.");
+      }
       if (kind === "audit") {
         const audit = await invoke<Audit | null>("get_audit", { id });
         if (!audit) throw new Error("Audit not found");

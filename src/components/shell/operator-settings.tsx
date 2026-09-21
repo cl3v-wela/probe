@@ -16,7 +16,7 @@ export function OperatorSettings() {
   return (
     <ProbeSettingsItem
       title="Report"
-      description="Written as Prepared by and Executed by on exports."
+      description="Required before you can export. Written as Prepared by and Executed by on the report."
     >
       <ProbeField label="Your name" htmlFor="operator-name">
         <input

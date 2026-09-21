@@ -77,6 +77,10 @@ export type Audit = {
   description?: string;
   /** Pinned to the top of lists by the user. */
   favorite?: boolean;
+  /** Set when this run was started with Run again. */
+  sourceAuditId?: string;
+  /** Hash of target + script; used for baseline lookup. */
+  runKey?: string;
   status: AuditStatus;
   progress: string;
   currentUrl?: string;
@@ -99,6 +103,23 @@ export type Audit = {
   tests: GeneratedTest[];
 };
 
+/** Lightweight payload for live-run polling (no findings/pages/tests). */
+export type AuditLiveSnapshot = Pick<
+  Audit,
+  | "id"
+  | "status"
+  | "progress"
+  | "currentUrl"
+  | "liveUrl"
+  | "updatedAt"
+  | "criteria"
+  | "error"
+  | "targetUrl"
+  | "label"
+  | "script"
+  | "headed"
+>;
+
 export type CreateAuditInput = {
   targetUrl: string;
   label?: string;
@@ -107,6 +128,7 @@ export type CreateAuditInput = {
   interact?: boolean;
   script?: string;
   headed?: boolean;
+  sourceAuditId?: string;
 };
 
 export type UpdateAuditInput = {
