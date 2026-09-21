@@ -1,4 +1,8 @@
-# Probe
+<p align="center">
+  <img src="src-tauri/icons/icon.svg" width="88" alt="Probe" />
+</p>
+
+<h1 align="center">Probe</h1>
 
 Probe is a QA bot for developers who ship web and desktop products without a QA team.
 
@@ -25,7 +29,7 @@ Add a script when you need a specific path (sign-in, a table row, an upload). Wh
 
 **Reports.** Export Markdown, HTML, or PDF. The full report is the ship document (control, summary, environment, steps, defects, coverage, tests to keep, sign-off). **Acceptance** is the same document without Defects and Tests to retain.
 
-**Step library.** After a scripted run, **Save steps to library** publishes a redacted copy (passwords and file paths stripped) to Supabase so other licensed Probe users can reuse it. On Web audit, **Browse library** inserts those steps into the script box — it does not start a run. Your name in Settings is the author. Run `supabase/recipes.sql` once on the same project as the licenses, then reload the API schema (`NOTIFY pgrst, 'reload schema';` in SQL Editor, or wait about a minute). The library is hidden until this build has Supabase configured and the app is activated.
+**Step library.** After a scripted run, **Save steps to library** publishes a redacted copy (passwords and file paths stripped) so other licensed Probe users can reuse it. On Web audit, **Browse library** inserts those steps into the script box — it does not start a run. Your name in Settings is the author. The library lives in your Supabase project (see below) and stays hidden until the app is activated.
 
 ## Scripts
 
@@ -99,25 +103,7 @@ Installers are also built on GitHub by `.github/workflows/build-installers.yml`:
 
 The desktop app drives an installed Google Chrome or Microsoft Edge if it finds one, and falls back to Playwright's Chromium (`npx playwright install chromium`). Set `PROBE_BROWSER_PATH` to force a specific browser, or `PROBE_NODE` if `node` is not on the app's `PATH`. Reports live in the per-user app data directory (for example `~/.local/share/dev.probe.desktop/` on Linux).
 
-#### License keys
-
-Release builds of the desktop app ask for a license key on first launch. Keys live in a Supabase project you own; the app holds only the public anon key and talks to three SQL functions. One key activates one device by default; the activation is cached and re-checked once a day, and keeps working offline for up to 7 days.
-
-Set it up once:
-
-1. Create a Supabase project, open **SQL Editor**, paste `supabase/licenses.sql`, and run it.
-2. Copy `.env.example` to `.env.local` and fill in the project URL, the publishable key (or legacy anon key), and the secret key (or legacy service_role key). The **Connect** button at the top of the dashboard shows the URL and publishable key; every key is under **Project Settings → API Keys**.
-3. Build: `npm run tauri:build`. The URL and anon key are baked in; if they are missing, the build runs without a gate, which is what you want for `tauri:dev`.
-
-Issue and manage keys from the terminal:
-
-```bash
-node scripts/issue-license.mjs --note "Juan dela Cruz"                  # one key, one device, never expires
-node scripts/issue-license.mjs --note "QA team" --devices 3 --expires 2027-01-31
-node scripts/issue-license.mjs --list                                    # who has what, last seen
-```
-
-Keys are also visible in the dashboard: **Table Editor → `license_overview`** lists every key with `available`, `in use`, `expired`, or `revoked`, so you can issue a batch up front (`--count 10`) and copy one from there when someone needs it. To revoke a key, set `status = 'revoked'` on its row in the `licenses` table; the app locks at its next check. A user frees their seat from **Settings → License → Deactivate this device**; to free it for them, delete their row in `activations`.
+Release builds ask for a license key on first launch. That gate, and the shared step library, run on a Supabase project you own — see [Supabase](#supabase).
 
 How the two targets differ under the hood:
 
@@ -132,6 +118,31 @@ How the two targets differ under the hood:
 | Baselines | Same as inspections | **Set as baseline** per URL + script; stored in `meta/baselines.json` |
 
 Pages talk to a single `ProbeBackend` interface (`src/lib/backend/`); the build target picks the implementation.
+
+## Supabase
+
+Inspections, screenshots, playbooks, and baselines stay on disk. Supabase is only the license server and the shared step library — a project you own, not a Probe-hosted cloud.
+
+The app never reads the tables. It holds the public anon key and calls SQL functions over PostgREST (`license_activate`, `license_check`, `license_deactivate`, `recipe_browse`, `recipe_publish`, `recipe_unpublish`). RLS is on and there are no policies; `anon` can execute those RPCs and nothing else. The raw key is hashed in the function; the clear key stays in `licenses.key` so you can copy it from the dashboard.
+
+Set it up once:
+
+1. Create a Supabase project. **Connect** (top bar) shows the project URL and publishable key; every key is under **Project Settings → API Keys**.
+2. SQL Editor: run `supabase/licenses.sql`, then `supabase/recipes.sql`. Both are safe to run again. `recipes.sql` ends with `NOTIFY pgrst, 'reload schema'` so PostgREST picks up the new RPCs; if Browse library 404s, run that notify yourself or wait about a minute.
+3. Copy `.env.example` to `.env.local`. The two `NEXT_PUBLIC_*` values are baked into the desktop build. `SUPABASE_SERVICE_ROLE_KEY` is for `scripts/issue-license.mjs` only — never ship or commit it.
+4. `npm run tauri:build`. Missing public keys means no license gate, which is what you want for `tauri:dev`. Installer CI needs the same two as repository secrets unless you tick *allow_ungated*.
+
+One key activates one device by default. The activation is cached and re-checked once a day, and keeps working offline for up to 7 days. The web build is not gated.
+
+```bash
+node scripts/issue-license.mjs --note "Juan dela Cruz"                  # one key, one device, never expires
+node scripts/issue-license.mjs --note "QA team" --devices 3 --expires 2027-01-31
+node scripts/issue-license.mjs --list                                    # who has what, last seen
+```
+
+**Table Editor → `license_overview`** lists every key as `available`, `in use`, `expired`, or `revoked`. Issue a batch with `--count 10` and copy keys from there. To revoke, set `status = 'revoked'` on the `licenses` row; the app locks at its next check. A user frees their seat from **Settings → License → Deactivate this device**; to free it for them, delete their row in `activations`.
+
+Recipes are scoped to a valid license. Browse is shared across licensed users; only the authoring license can unpublish its own row. Passwords and file paths are stripped before publish.
 
 ## CI / headless inspect
 
@@ -183,4 +194,4 @@ Copy `.github/workflows/probe-inspect.example.yml` for a GitHub Actions template
 
 ## Stack
 
-Next.js, Playwright, shadcn/ui, and Tauri 2 for the desktop shell. Inspections and playbooks are files; sidebar lists read lightweight indexes under `meta/` (`audits-index.json`, `plans-index.json`, plus `folders.json` and `baselines.json`); a desktop backup is a zip. License keys and the shared step library use Supabase RPCs (tables are not readable with the anon key). Headless CI uses the same crawler bundle as the desktop sidecar (`npm run inspect`, built by `npm run crawler:build`).
+Next.js, Playwright, shadcn/ui, and Tauri 2 for the desktop shell. Inspections and playbooks are files; sidebar lists read lightweight indexes under `meta/` (`audits-index.json`, `plans-index.json`, plus `folders.json` and `baselines.json`); a desktop backup is a zip. Licenses and the step library are a Supabase project you own, reached only through RPCs. Headless CI uses the same crawler bundle as the desktop sidecar (`npm run inspect`, built by `npm run crawler:build`).
